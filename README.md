@@ -77,13 +77,13 @@ left pending; no decision recorded
   "mcpServers": {
     "aml-tools": {
       "command": "uv",
-      "args": ["run", "--directory", "/path/to/AML", "python", "-m", "aml_agent.mcp_server"]
+      "args": ["run", "--directory", "/path/to/aml-triage-agent", "python", "-m", "aml_agent.mcp_server"]
     }
   }
 }
 ```
 
-For Claude Code: `claude mcp add aml-tools -- uv run --directory /path/to/AML python -m aml_agent.mcp_server`.
+For Claude Code: `claude mcp add aml-tools -- uv run --directory /path/to/aml-triage-agent python -m aml_agent.mcp_server`.
 
 ## Evaluation
 
