@@ -1,0 +1,20 @@
+{"id": "q01", "question": "What dollar amount of cash triggers a Currency Transaction Report?", "answerable": true, "evidence": "transactions over $10,000 conducted by"}
+{"id": "q02", "question": "Can a customer split cash into smaller deposits to avoid being reported?", "answerable": true, "evidence": "break up transactions into smaller amounts"}
+{"id": "q03", "question": "What prison sentence can structuring lead to?", "answerable": true, "evidence": "imprisonment for not more than five years"}
+{"id": "q04", "question": "When is the penalty for structuring doubled?", "answerable": true, "evidence": "the penalty is doubled"}
+{"id": "q05", "question": "What identification must a bank collect from someone making a large cash transaction?", "answerable": true, "evidence": "such as a social security number"}
+{"id": "q06", "question": "Give an example of structuring that uses personal checks on consecutive days.", "answerable": true, "evidence": "cashes a $9,000 personal check"}
+{"id": "q07", "question": "How can someone structure wire purchases paid in cash?", "answerable": true, "evidence": "in $6,000 increments over a short period"}
+{"id": "q08", "question": "What is a funnel account?", "answerable": true, "evidence": "receives multiple cash deposits, often in amounts below the cash reporting threshold"}
+{"id": "q09", "question": "Why are cash deposits into funnel accounts kept under ten thousand dollars?", "answerable": true, "evidence": "the deposits are kept below $10,000"}
+{"id": "q10", "question": "Which red flag involves deposits at branches far from where the account is domiciled?", "answerable": true, "evidence": "at branches outside of the geographic region"}
+{"id": "q11", "question": "Who do criminal organizations pay to open or operate funnel accounts?", "answerable": true, "evidence": "students, itinerant workers"}
+{"id": "q12", "question": "Is a single red flag by itself proof of trade-based money laundering?", "answerable": true, "evidence": "no one activity by itself is a clear indication"}
+{"id": "q13", "question": "What is the definition of a money mule?", "answerable": true, "evidence": "a person who transfers illegally acquired money on behalf of"}
+{"id": "q14", "question": "What is a witting money mule?", "answerable": true, "evidence": "chooses to ignore obvious red flags"}
+{"id": "q15", "question": "How does a work-from-home money mule get paid?", "answerable": true, "evidence": "earns money by taking a percentage of the funds"}
+{"id": "q16", "question": "What is the Basel III minimum common equity tier 1 capital ratio?", "answerable": false, "evidence": null}
+{"id": "q17", "question": "How do I bake sourdough bread at home?", "answerable": false, "evidence": null}
+{"id": "q18", "question": "What fines does the EU Sixth Anti-Money Laundering Directive impose on companies?", "answerable": false, "evidence": null}
+{"id": "q19", "question": "Which football club won the 2022 Champions League final?", "answerable": false, "evidence": null}
+{"id": "q20", "question": "What is the maximum GDPR fine for a personal data breach?", "answerable": false, "evidence": null}
