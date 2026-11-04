@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -219,4 +219,15 @@ class TriageResult(BaseModel):
     guardrail_flags: dict[str, list[str]]
     evidence_errors: list[str]
     citations: list[str]
-    metrics: dict[str, object]
+    metrics: dict[str, Any]
+
+
+class AskResponse(BaseModel):
+    """Cited answer over the regulations; citations are always a subset of retrieved chunks."""
+
+    question: str
+    answer: str
+    citations: list[str]
+    unverified_citations: list[str] = Field(default_factory=list)
+    no_answer: bool
+    chunks: list[RetrievedChunk] = Field(default_factory=list)

@@ -188,3 +188,31 @@ def test_never_writes_decision_for_unknown_thread(
     svc = make_service(tools, alert, settings, FakeLLM([good_llm_reply]))
     with pytest.raises(NotPausedError):
         svc.decide(alert.alert_id, "approve", thread_id="nope")
+
+
+def test_t37_metrics_tokens_and_latency_per_node(
+    tools: Tools, alert: Alert, settings: Settings
+) -> None:
+    """T37: each run records per-node latency, tokens, retries, and failures by type."""
+    from aml_agent.metrics import percentile
+
+    svc = make_service(tools, alert, settings, FakeLLM(["{bad", good_llm_reply]))
+    svc.triage(alert.alert_id)
+    (row,) = read_jsonl(settings.runs_dir / "metrics.jsonl")
+    nodes = {"gather_evidence", "retrieve_guidance", "assess", "verify"}
+    assert nodes <= set(row["node_latency_ms"]) and all(
+        v > 0 for v in row["node_latency_ms"].values()
+    )
+    assert row["prompt_tokens"] > 0 and row["completion_tokens"] > 0 and row["llm_calls"] == 2
+    assert row["retries"] == 1 and row["verifier_failures"] == {"schema_invalid": 1}
+    assert row["total_latency_ms"] >= sum(row["node_latency_ms"].values()) * 0.5
+    assert row["prompt_version"] == PROMPT_VERSION and row["final_status"] == "verified"
+    assert percentile([1, 2, 3, 4], 50) == 2.5 and percentile([5.0], 95) == 5.0
+
+
+def test_retry_message_includes_fix_hints(tools: Tools, alert: Alert, settings: Settings) -> None:
+    """Retry prompts list each failure and a concrete hint for fixing it."""
+    llm = FakeLLM([FAKE_CITATION, good_llm_reply])
+    make_service(tools, alert, settings, llm).triage(alert.alert_id)
+    retry = llm.calls[1][-1]["content"]
+    assert "citation_missing" in retry and "Allowed citation ids" in retry

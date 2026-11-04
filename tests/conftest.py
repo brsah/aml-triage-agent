@@ -34,7 +34,7 @@ def settings(tmp_path: Path) -> Settings:
     return Settings(
         data_dir=tmp_path / "data",
         runs_dir=tmp_path / "runs",
-        no_answer_threshold=0.05,
+        no_answer_threshold=0.1,
         _env_file=None,  # type: ignore[call-arg]
     )
 

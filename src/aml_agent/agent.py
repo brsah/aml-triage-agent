@@ -34,7 +34,12 @@ from aml_agent.models import (
     TriageResult,
     VerifyResult,
 )
-from aml_agent.prompts import ASSESSMENT_SCHEMA, PROMPT_VERSION, build_assess_messages
+from aml_agent.prompts import (
+    PROMPT_VERSION,
+    assessment_schema,
+    build_assess_messages,
+    shown_transactions,
+)
 from aml_agent.tools import ToolError, Tools
 from aml_agent.verifier import parse_assessment, verify
 
@@ -154,7 +159,9 @@ def build_graph(tools: Tools, llm: LLMClient, settings: Settings, checkpointer: 
         metrics = dict(state["metrics"])
         metrics["llm_calls"] = metrics.get("llm_calls", 0) + 1
         try:
-            res = llm.generate(messages, json_schema=ASSESSMENT_SCHEMA)
+            shown = [t.txn_id for t in shown_transactions(evidence, settings)]
+            schema = assessment_schema([c.citation for c in chunks], evidence.alert.txn_ids + shown)
+            res = llm.generate(messages, json_schema=schema)
         except Exception as exc:  # timeouts, connection errors: a failed attempt, not a crash
             return {
                 "raw_output": "",
@@ -290,6 +297,15 @@ class TriageService:
     def is_paused(self, thread_id: str) -> bool:
         """True when the thread waits at ``human_approval``."""
         return tuple(self.graph.get_state(self._config(thread_id)).next) == ("human_approval",)
+
+    def alert_status(self, alert_id: str) -> str:
+        """new | awaiting_approval | approved | rejected (default thread = alert_id)."""
+        if self.is_paused(alert_id):
+            return "awaiting_approval"
+        decision = self.state(alert_id).get("decision")
+        if decision:
+            return {"approve": "approved", "reject": "rejected"}[decision["action"]]
+        return "new"
 
     def pending_payload(self, thread_id: str) -> dict[str, Any]:
         """The interrupt payload shown to the analyst."""
