@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from typing import Any
 
 from pydantic import ValidationError
@@ -54,8 +55,10 @@ def extract_amounts(text: str) -> list[float]:
     return amounts
 
 
-def _parse(raw: Assessment | dict[str, Any] | str | Any) -> tuple[Assessment | None, list[Failure]]:
-    """Coerce raw LLM output into an Assessment or return schema failures."""
+def parse_assessment(
+    raw: Assessment | dict[str, Any] | str | Any,
+) -> tuple[Assessment | None, list[Failure]]:
+    """Coerce raw LLM output into an Assessment, or return (None, schema failures)."""
     if isinstance(raw, Assessment):
         return raw, []
     if isinstance(raw, str):
@@ -83,7 +86,7 @@ def _texts(a: Assessment) -> list[tuple[str, str]]:
     ]
 
 
-def _check_citations(a: Assessment, chunks: list[Chunk]) -> list[Failure]:
+def _check_citations(a: Assessment, chunks: Sequence[Chunk]) -> list[Failure]:
     allowed = {c.citation for c in chunks}
     return [
         Failure(
@@ -108,7 +111,7 @@ def _check_txns(a: Assessment, evidence: Evidence) -> list[Failure]:
     ]
 
 
-def _check_numbers(a: Assessment, evidence: Evidence, chunks: list[Chunk]) -> list[Failure]:
+def _check_numbers(a: Assessment, evidence: Evidence, chunks: Sequence[Chunk]) -> list[Failure]:
     grounded = evidence.amounts()
     for text in [h.explanation for h in evidence.alert.hits] + [c.text for c in chunks]:
         grounded += extract_amounts(text)
@@ -149,10 +152,10 @@ def _check_high_risk(a: Assessment) -> list[Failure]:
 
 
 def verify(
-    raw: Assessment | dict[str, Any] | str | Any, evidence: Evidence, chunks: list[Chunk]
+    raw: Assessment | dict[str, Any] | str | Any, evidence: Evidence, chunks: Sequence[Chunk]
 ) -> VerifyResult:
     """Run all checks on ``raw`` LLM output and return every failure found."""
-    assessment, failures = _parse(raw)
+    assessment, failures = parse_assessment(raw)
     if assessment is not None:
         failures = (
             _check_citations(assessment, chunks)
