@@ -1,0 +1,14 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --python 3.11
+      - run: uv run ruff check src tests eval && uv run ruff format --check src tests eval
+      - run: uv run mypy
+      - run: uv run pytest --cov --cov-report=term --cov-fail-under=80
+      - name: verifier.py must be 100% covered
+        run: uv run coverage report --include="src/aml_agent/verifier.py" --fail-under=100
