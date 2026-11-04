@@ -74,7 +74,7 @@ packages = ["aml_agent", "eval"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["faiss", "faiss.*", "sentence_transformers", "sentence_transformers.*", "pypdf", "pypdf.*"]
+module = ["sentence_transformers", "sentence_transformers.*", "pypdf", "pypdf.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
