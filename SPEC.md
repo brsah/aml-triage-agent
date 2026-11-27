@@ -52,7 +52,7 @@ Each phase ends with `make check` green and is committed separately.
 | 5 | XGBoost risk scoring (offline trainer + runtime scorer, score stored). |
 | 6 | Dockerfiles, docker-compose (api, worker, postgres+pgvector, rabbitmq, prometheus, grafana, ollama), GitHub Actions (lint, unit, integration, security scan, build, push, deploy). |
 | 7 | React dashboard (7 pages, Section 14). |
-| 8 | Terraform: AWS, Azure, OCI (Section 17). |
+| 8 | Terraform: AWS, Azure, OCI (Section 17); Helm chart for OKE/any Kubernetes; manual, environment-gated deploy workflow (migrate before rollout). CI validates all Terraform and lints the chart. |
 | 9 | MkDocs documentation site; load tests; README with real numbers. |
 
 ### 0.4 Tests

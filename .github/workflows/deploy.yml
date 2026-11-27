@@ -1,0 +1,203 @@
+name: deploy
+# Manual, environment-gated deployment of an already-built, already-scanned image (by git SHA).
+# Order on every cloud: mirror images -> migrate database -> roll out services.
+# Credentials are short-lived (OIDC federation); no long-lived cloud keys are stored.
+on:
+  workflow_dispatch:
+    inputs:
+      cloud:
+        description: Target cloud
+        type: choice
+        options: [aws, azure, oci]
+        required: true
+      environment:
+        description: GitHub environment (holds approvals + variables)
+        type: choice
+        options: [staging, prod]
+        required: true
+      sha:
+        description: Git SHA of the images to deploy (default = this commit)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+  packages: read
+
+concurrency:
+  group: deploy-${{ inputs.cloud }}-${{ inputs.environment }}
+  cancel-in-progress: false
+
+env:
+  SHA: ${{ inputs.sha || github.sha }}
+  GHCR: ghcr.io/${{ github.repository_owner }}
+  TF_VERSION: "1.10.5"
+
+jobs:
+  aws:
+    if: inputs.cloud == 'aws'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    defaults:
+      run:
+        working-directory: terraform/aws
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "${{ env.TF_VERSION }}" }
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Mirror images GHCR -> ECR (by digest-stable SHA tag)
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for img in argus-backend argus-frontend; do
+            docker pull "$GHCR/$img:sha-$SHA"
+            docker tag "$GHCR/$img:sha-$SHA" "${{ steps.ecr.outputs.registry }}/$img:$SHA"
+            docker push "${{ steps.ecr.outputs.registry }}/$img:$SHA"
+          done
+      - name: Terraform init
+        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" -backend-config="key=argus/${{ inputs.environment }}/aws.tfstate" -backend-config="region=${{ vars.AWS_REGION }}" -backend-config="dynamodb_table=${{ vars.TF_LOCK_TABLE }}" -backend-config="encrypt=true"
+      - name: Terraform vars
+        run: |
+          cat > ci.auto.tfvars <<EOF
+          environment            = "${{ inputs.environment }}"
+          region                 = "${{ vars.AWS_REGION }}"
+          app_domain             = "${{ vars.APP_DOMAIN }}"
+          api_domain             = "${{ vars.API_DOMAIN }}"
+          certificate_arn        = "${{ vars.CERTIFICATE_ARN }}"
+          llm_api_key_secret_arn = "${{ vars.LLM_API_KEY_SECRET_ARN }}"
+          backend_image          = "${{ steps.ecr.outputs.registry }}/argus-backend:${SHA}"
+          frontend_image         = "${{ steps.ecr.outputs.registry }}/argus-frontend:${SHA}"
+          EOF
+      - name: Apply infrastructure + new migrate task definition only
+        run: terraform apply -input=false -auto-approve -target='aws_ecs_task_definition.backend["migrate"]'
+      - name: Run database migrations (must succeed before rollout)
+        run: |
+          CLUSTER=$(terraform output -raw ecs_cluster)
+          TASK_DEF=$(terraform output -raw migrate_task_definition)
+          SUBNETS=$(terraform output -json private_subnets | jq -r 'join(",")')
+          SG=$(terraform output -raw task_security_group)
+          ARN=$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$TASK_DEF" --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG],assignPublicIp=DISABLED}" \
+            --query 'tasks[0].taskArn' --output text)
+          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$ARN"
+          CODE=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$ARN" --query 'tasks[0].containers[0].exitCode' --output text)
+          test "$CODE" = "0" || { echo "migration failed with exit code $CODE"; exit 1; }
+      - name: Roll out (ECS circuit breaker rolls back on failed health checks)
+        run: terraform apply -input=false -auto-approve
+      - name: Wait for services to stabilise
+        run: aws ecs wait services-stable --cluster "$(terraform output -raw ecs_cluster)" --services api worker frontend
+
+  azure:
+    if: inputs.cloud == 'azure'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    defaults:
+      run:
+        working-directory: terraform/azure
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_external_rabbitmq_url: ${{ secrets.EXTERNAL_RABBITMQ_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "${{ env.TF_VERSION }}" }
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Mirror images GHCR -> ACR
+        run: |
+          az acr login --name "${{ vars.ACR_NAME }}"
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for img in argus-backend argus-frontend; do
+            docker pull "$GHCR/$img:sha-$SHA"
+            docker tag "$GHCR/$img:sha-$SHA" "${{ vars.ACR_NAME }}.azurecr.io/$img:$SHA"
+            docker push "${{ vars.ACR_NAME }}.azurecr.io/$img:$SHA"
+          done
+      - name: Terraform init
+        run: terraform init -input=false -backend-config="resource_group_name=${{ vars.TF_STATE_RG }}" -backend-config="storage_account_name=${{ vars.TF_STATE_ACCOUNT }}" -backend-config="container_name=tfstate" -backend-config="key=argus/${{ inputs.environment }}/azure.tfstate" -backend-config="use_azuread_auth=true"
+      - name: Terraform vars
+        run: |
+          cat > ci.auto.tfvars <<EOF
+          environment             = "${{ inputs.environment }}"
+          location                = "${{ vars.AZURE_LOCATION }}"
+          app_hostname            = "${{ vars.APP_DOMAIN }}"
+          azure_openai_endpoint   = "${{ vars.AZURE_OPENAI_ENDPOINT }}"
+          azure_openai_deployment = "${{ vars.AZURE_OPENAI_DEPLOYMENT }}"
+          llm_api_key_secret_name = "${{ vars.LLM_API_KEY_SECRET_NAME }}"
+          backend_image           = "${{ vars.ACR_NAME }}.azurecr.io/argus-backend:${SHA}"
+          frontend_image          = "${{ vars.ACR_NAME }}.azurecr.io/argus-frontend:${SHA}"
+          EOF
+      - name: Apply migration job first
+        run: terraform apply -input=false -auto-approve -target=azurerm_container_app_job.migrate
+      - name: Run database migrations
+        run: |
+          RG=$(terraform output -raw resource_group)
+          JOB=$(terraform output -raw migrate_job_name)
+          EXEC=$(az containerapp job start -g "$RG" -n "$JOB" --query name -o tsv)
+          for _ in $(seq 1 90); do
+            STATUS=$(az containerapp job execution show -g "$RG" -n "$JOB" --job-execution-name "$EXEC" --query properties.status -o tsv)
+            [ "$STATUS" = "Succeeded" ] && exit 0
+            [ "$STATUS" = "Failed" ] && { echo "migration failed"; exit 1; }
+            sleep 20
+          done
+          echo "migration timed out"; exit 1
+      - name: Roll out
+        run: terraform apply -input=false -auto-approve
+
+  oci:
+    if: inputs.cloud == 'oci'
+    # The OKE API endpoint is private: use a self-hosted runner inside the VCN.
+    runs-on: [self-hosted, oci, "${{ inputs.environment }}"]
+    environment: ${{ inputs.environment }}
+    defaults:
+      run:
+        working-directory: terraform/oci
+    env:
+      OCI_CLI_USER: ${{ secrets.OCI_CLI_USER }}
+      OCI_CLI_TENANCY: ${{ vars.OCI_TENANCY }}
+      OCI_CLI_FINGERPRINT: ${{ secrets.OCI_CLI_FINGERPRINT }}
+      OCI_CLI_KEY_CONTENT: ${{ secrets.OCI_CLI_KEY_CONTENT }}
+      OCI_CLI_REGION: ${{ vars.OCI_REGION }}
+      TF_VAR_llm_api_key: ${{ secrets.LLM_API_KEY }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.OCI_S3_ACCESS_KEY }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.OCI_S3_SECRET_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "${{ env.TF_VERSION }}" }
+      - name: Mirror images GHCR -> OCIR
+        run: |
+          echo "${{ secrets.OCIR_TOKEN }}" | docker login "${{ vars.OCIR_REGISTRY }}" -u "${{ secrets.OCIR_USER }}" --password-stdin
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for img in argus-backend argus-frontend; do
+            docker pull "$GHCR/$img:sha-$SHA"
+            docker tag "$GHCR/$img:sha-$SHA" "${{ vars.OCIR_REGISTRY }}/${{ vars.OCIR_NAMESPACE }}/$img:$SHA"
+            docker push "${{ vars.OCIR_REGISTRY }}/${{ vars.OCIR_NAMESPACE }}/$img:$SHA"
+          done
+      - name: Terraform init
+        run: terraform init -input=false -backend-config=backend.hcl
+      - name: Terraform vars
+        run: |
+          cat > ci.auto.tfvars <<EOF
+          environment      = "${{ inputs.environment }}"
+          region           = "${{ vars.OCI_REGION }}"
+          tenancy_ocid     = "${{ vars.OCI_TENANCY }}"
+          compartment_ocid = "${{ vars.OCI_COMPARTMENT }}"
+          app_host         = "${{ vars.APP_DOMAIN }}"
+          api_host         = "${{ vars.API_DOMAIN }}"
+          backend_image    = "${{ vars.OCIR_REGISTRY }}/${{ vars.OCIR_NAMESPACE }}/argus-backend:${SHA}"
+          frontend_image   = "${{ vars.OCIR_REGISTRY }}/${{ vars.OCIR_NAMESPACE }}/argus-frontend:${SHA}"
+          EOF
+      - name: Apply (Helm pre-upgrade hook runs migrations; atomic release rolls back on failure)
+        run: terraform apply -input=false -auto-approve

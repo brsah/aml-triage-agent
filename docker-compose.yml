@@ -165,7 +165,7 @@ services:
     ports: ["8080:8080"]
     depends_on: [api]
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs: [/tmp, /etc/nginx/conf.d, /var/cache/nginx]
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     restart: unless-stopped

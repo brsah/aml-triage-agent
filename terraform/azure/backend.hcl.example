@@ -1,0 +1,5 @@
+resource_group_name  = "rg-terraform-state"
+storage_account_name = "mytfstateaccount"
+container_name       = "tfstate"
+key                  = "argus/prod/azure.tfstate"
+use_azuread_auth     = true

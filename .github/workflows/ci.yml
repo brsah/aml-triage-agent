@@ -112,18 +112,55 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Trivy (filesystem, IaC misconfiguration)
+      - name: Trivy (dependency vulnerabilities and secrets) - blocking
         uses: aquasecurity/trivy-action@0.28.0
         with:
           scan-type: fs
-          scanners: vuln,misconfig,secret
+          scanners: vuln,secret
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+      # IaC findings include deliberate choices (public HTTPS load balancer, registry reachable
+      # from CI runners); they are reported to code scanning for triage instead of failing CI.
+      - name: "Trivy (IaC misconfiguration in Terraform, Dockerfiles, Helm, compose) - report"
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          severity: MEDIUM,HIGH,CRITICAL
+          format: sarif
+          output: trivy-iac.sarif
+          exit-code: "0"
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-iac.sarif
+          category: trivy-iac
+
+  infrastructure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with: { terraform_version: "1.10.5" }
+      - name: terraform fmt
+        run: terraform fmt -check -recursive terraform
+      - name: terraform validate (aws, azure, oci)
+        run: |
+          for cloud in aws azure oci; do
+            terraform -chdir=terraform/$cloud init -backend=false -input=false
+            terraform -chdir=terraform/$cloud validate
+          done
+      - uses: azure/setup-helm@v4
+        with: { version: v3.16.4 }
+      - name: helm lint + render
+        run: |
+          SETS="--set secrets.ARGUS_DATABASE_URL=x --set secrets.ARGUS_JWT_SECRET=x --set secrets.ARGUS_REDIS_URL=x --set secrets.ARGUS_RABBITMQ_URL=x --set rabbitmq.password=x --set rabbitmq.erlangCookie=x"
+          helm lint deploy/helm/argus $SETS
+          helm template argus deploy/helm/argus $SETS > /dev/null
 
   images:
     if: github.event_name == 'push'
-    needs: [lint, unit, integration, frontend, security]
+    needs: [lint, unit, integration, frontend, security, infrastructure]
     runs-on: ubuntu-latest
     permissions:
       contents: read

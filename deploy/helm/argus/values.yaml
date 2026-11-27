@@ -1,0 +1,71 @@
+image:
+  backend: ghcr.io/argus-ai/argus-backend:latest
+  frontend: ghcr.io/argus-ai/argus-frontend:latest
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Non-secret configuration (rendered into a ConfigMap as ARGUS_* env vars).
+config:
+  ARGUS_ENVIRONMENT: production
+  ARGUS_DISPATCH_MODE: rabbitmq
+  ARGUS_LLM_PROVIDER: openai
+  ARGUS_TRUST_FORWARDED_FOR: "true"
+  ARGUS_JSON_LOGS: "true"
+  ARGUS_CORS_ORIGINS: '["https://argus.example-bank.com"]'
+
+# Secret values. Prefer existingSecret (created by Terraform from OCI Vault or by an external
+# secrets operator); inline values are only for non-production clusters.
+existingSecret: ""
+secrets:
+  ARGUS_DATABASE_URL: ""
+  ARGUS_JWT_SECRET: ""
+  ARGUS_REDIS_URL: ""
+  ARGUS_RABBITMQ_URL: ""
+
+api:
+  replicas: 2
+  resources:
+    requests: { cpu: 500m, memory: 2Gi }
+    limits: { cpu: "2", memory: 4Gi }
+  autoscaling: { minReplicas: 2, maxReplicas: 12, targetCPU: 60 }
+
+worker:
+  replicas: 2
+  resources:
+    requests: { cpu: "1", memory: 4Gi }
+    limits: { cpu: "2", memory: 8Gi }
+  autoscaling: { minReplicas: 2, maxReplicas: 20, targetCPU: 70 }
+
+frontend:
+  replicas: 2
+  apiOrigin: https://api.argus.example-bank.com
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 250m, memory: 128Mi }
+
+migrations:
+  enabled: true
+
+ingress:
+  enabled: true
+  className: nginx
+  tls:
+    secretName: argus-tls
+  appHost: argus.example-bank.com
+  apiHost: api.argus.example-bank.com
+  annotations: {}
+
+networkPolicy:
+  enabled: true
+
+rabbitmq:
+  enabled: true
+  replicas: 3
+  image: rabbitmq:4-management-alpine
+  storage: 20Gi
+  storageClass: ""
+  username: argus
+  # Own secret (keys RABBITMQ_PASSWORD, RABBITMQ_ERLANG_COOKIE); app pods never see it.
+  existingSecret: ""
+  password: ""
+  erlangCookie: ""
