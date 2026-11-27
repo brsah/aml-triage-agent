@@ -158,9 +158,18 @@ jobs:
           helm lint deploy/helm/argus $SETS
           helm template argus deploy/helm/argus $SETS > /dev/null
 
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uvx --with mkdocs-material mkdocs build --strict
+        env:
+          NO_MKDOCS_2_WARNING: "1"
+
   images:
     if: github.event_name == 'push'
-    needs: [lint, unit, integration, frontend, security, infrastructure]
+    needs: [lint, unit, integration, frontend, security, infrastructure, docs]
     runs-on: ubuntu-latest
     permissions:
       contents: read

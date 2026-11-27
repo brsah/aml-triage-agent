@@ -2,7 +2,7 @@ UV ?= uv
 RUN = $(UV) run
 COMPOSE ?= docker compose
 
-.PHONY: setup check lint type test test-db cov docs demo train eval serve worker mcp db-up db-down migrate frontend clean
+.PHONY: setup check lint type test test-db cov docs demo train eval serve worker mcp db-up db-down migrate site load clean
 
 setup:  ## Install Python 3.12 + pinned deps (uv.lock)
 	$(UV) sync --python 3.12
@@ -55,6 +55,12 @@ worker:  ## RabbitMQ investigation worker
 
 mcp:  ## MCP server over stdio
 	$(RUN) python -m argus.api.mcp_server
+
+site:  ## Build the MkDocs documentation site -> site/
+	NO_MKDOCS_2_WARNING=1 uvx --with mkdocs-material mkdocs build --strict
+
+load:  ## Locust load test against $$HOST (staging only)
+	uvx locust -f loadtest/locustfile.py --host $(HOST)
 
 clean:
 	rm -rf .pytest_cache .mypy_cache .ruff_cache .coverage runs

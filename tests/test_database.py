@@ -252,3 +252,61 @@ def test_t77_risk_scores_are_stored_on_customers(db_factory: Any, settings: Sett
     assert profile is not None and profile.risk_score == 87.46
     with pytest.raises(DBAPIError):
         ledger.set_risk_scores({"C00003": 150.0})
+
+
+def test_t84_production_platform_end_to_end(
+    db_factory: Any, settings: Settings, db_url: str
+) -> None:
+    """T84: the production assembly (load_platform: SQL stores, pgvector, Postgres
+    checkpointer, background dispatcher, trained model) serves the full flow over HTTP."""
+    import time
+
+    from fastapi.testclient import TestClient
+    from pydantic import SecretStr
+
+    from argus.api.app import create_app
+    from argus.auth.security import hash_password
+    from argus.bootstrap import load_platform
+    from argus.infrastructure.llm import FakeLLM
+
+    s = settings.model_copy(update={"database_url": SecretStr(db_url)})
+    data = generate(n_accounts=120, days=40, seed=11)
+    ingest_frames(db_factory, data.transactions, data.accounts)
+    reply = {
+        "risk_level": "low",
+        "summary": "Activity may warrant monitoring.",
+        "reasons": [],
+        "recommendation": "monitor",
+        "confidence": 0.4,
+    }
+    platform = load_platform(
+        s, llm=FakeLLM([reply]), embedder=HashingEmbedder(dim=1024), dispatch="inline"
+    )
+    try:
+        assert platform.ready() and platform.scorer is not None
+        platform.users.create("ana", "analyst", hash_password("correct-horse-battery"))
+        platform.users.create("max", "manager", hash_password("correct-horse-battery"))
+        client = TestClient(create_app(platform))
+
+        def login(user: str) -> dict[str, str]:
+            tok = client.post(
+                "/auth/token", data={"username": user, "password": "correct-horse-battery"}
+            )
+            return {"Authorization": f"Bearer {tok.json()['access_token']}"}
+
+        ana, mgr = login("ana"), login("max")
+        assert client.post("/risk/score", headers=ana).json()["customers_scored"] == 120
+        alert_id = client.post("/alerts/generate", headers=ana).json()["created"][0]
+        inv = client.post("/investigations/start", headers=ana, json={"alert_id": alert_id}).json()
+        for _ in range(120):
+            rec = client.get(f"/investigations/{inv['investigation_id']}", headers=ana).json()
+            if rec["status"] != "running":
+                break
+            time.sleep(0.25)
+        assert rec["status"] == "awaiting_approval", rec["status"]
+        body = {"investigation_id": inv["investigation_id"], "decision": "approve"}
+        assert client.post("/approvals", headers=mgr, json=body).status_code == 200
+        assert client.get(f"/alerts/{alert_id}", headers=ana).json()["status"] == "approved"
+        assert client.get("/analytics/dashboard", headers=ana).json()["closed_alerts"] == 1
+    finally:
+        platform.close()
