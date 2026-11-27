@@ -1,4 +1,7 @@
-"""FastAPI front end: list alerts, triage (pause for approval), decide, cited Q&A."""
+"""FastAPI front end: list alerts, triage (pause for approval), decide, cited Q&A.
+
+Phase 3 replaces the API key with JWT/RBAC and adds the full SPEC Section 12 endpoint set.
+"""
 
 from __future__ import annotations
 
@@ -8,11 +11,11 @@ from typing import Annotated, Any
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from aml_agent.agent import NotPausedError
-from aml_agent.config import get_settings
-from aml_agent.models import Alert, ApprovalInput, AskResponse, Decision, TriageResult
-from aml_agent.rag import answer_question
-from aml_agent.runtime import Runtime, load_runtime
+from argus.agents.graph import NotPausedError
+from argus.bootstrap import Runtime, load_runtime
+from argus.config import get_settings
+from argus.domain.models import Alert, ApprovalInput, AskResponse, Decision, TriageResult
+from argus.rag.qa import answer_question
 
 
 class AlertOut(Alert):
@@ -50,7 +53,7 @@ def _alert(rt: Runtime, alert_id: str) -> Alert:
 
 def create_app(runtime: Runtime | None = None) -> FastAPI:
     """Build the app; with no runtime, data/index/LLM are loaded lazily from settings."""
-    app = FastAPI(title="AML Triage Agent", version="1.0.0")
+    app = FastAPI(title="Argus AI", version="2.0.0.dev0")
     app.state.runtime = runtime
     auth: Any = [Depends(_require_key)]
 
@@ -81,7 +84,7 @@ def create_app(runtime: Runtime | None = None) -> FastAPI:
     @app.post("/ask", dependencies=auth)
     def ask(body: AskIn, rt: RuntimeDep) -> AskResponse:
         if rt.tools.index is None:
-            raise HTTPException(status_code=503, detail="regulation index not built")
+            raise HTTPException(status_code=503, detail="document index not built")
         s = rt.settings
         return answer_question(
             rt.tools.index, rt.llm, body.question, s.retrieve_k, s.no_answer_threshold

@@ -13,7 +13,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from aml_agent.models import Assessment, Chunk, Evidence, Failure, VerifyResult
+from argus.domain.models import Assessment, Chunk, Evidence, Failure, VerifyResult
 
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{1,2}:\d{2}(?::\d{2})?)?|\b\d{1,2}:\d{2}\b")
 _SCALED = re.compile(r"(\d+(?:\.\d+)?)\s?(k|thousand|m|mn|million)\b", re.IGNORECASE)

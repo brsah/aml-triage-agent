@@ -1,7 +1,7 @@
 """Scaffold smoke tests (not part of T01-T38)."""
 
-from aml_agent.config import Settings
-from aml_agent.llm import FakeLLM
+from argus.config import Settings
+from argus.infrastructure.llm import FakeLLM
 
 
 def test_settings_defaults(settings: Settings) -> None:
@@ -21,7 +21,7 @@ def test_fake_llm_scripts_and_repeats_last() -> None:
 
 def test_model_helpers() -> None:
     """Alert de-duplicates txn ids; Chunk renders doc:page:chunk_id citations."""
-    from aml_agent.models import Alert, Chunk, RuleHit
+    from argus.domain.models import Alert, Chunk, RuleHit
 
     hit = RuleHit(
         rule_id="r", account_id="A", txn_ids=["T1", "T2"], explanation="e", total_amount=1

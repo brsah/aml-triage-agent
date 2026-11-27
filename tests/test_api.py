@@ -8,12 +8,12 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from aml_agent.api import create_app
-from aml_agent.config import Settings
-from aml_agent.llm import FakeLLM
-from aml_agent.models import Alert
-from aml_agent.runtime import Runtime
-from aml_agent.tools import Tools
+from argus.api.app import create_app
+from argus.application.tools import Tools
+from argus.bootstrap import Runtime
+from argus.config import Settings
+from argus.domain.models import Alert
+from argus.infrastructure.llm import FakeLLM
 from tests.test_agent import good_llm_reply
 
 KEY = {"X-API-Key": "dev-key"}
@@ -98,7 +98,7 @@ def test_mcp_server_exposes_three_tools(tools: Tools) -> None:
     """The MCP server exposes exactly the 3 read-only tools and returns structured errors."""
     from mcp import Client
 
-    from aml_agent.mcp_server import build_server
+    from argus.api.mcp_server import build_server
 
     async def run() -> None:
         async with Client(build_server(tools)) as c:

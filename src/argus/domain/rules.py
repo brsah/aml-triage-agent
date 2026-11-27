@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from collections import defaultdict
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from aml_agent.config import Settings
-from aml_agent.models import Alert, RuleHit
+from argus.config import Settings
+from argus.domain.models import Alert, RuleHit, Severity
 
 
 def _by_account(df: pd.DataFrame) -> list[tuple[str, pd.DataFrame]]:
@@ -132,6 +130,13 @@ def _alert_id(account_id: str, hits: list[RuleHit]) -> str:
     return "AL-" + hashlib.sha1(key.encode()).hexdigest()[:10]
 
 
+def severity(n_rules: int, total_amount: float, s: Settings) -> Severity:
+    """high if >= 2 rules or total >= high threshold; medium if total >= medium threshold."""
+    if n_rules >= 2 or total_amount >= s.severity_high_amount:
+        return "high"
+    return "medium" if total_amount >= s.severity_medium_amount else "low"
+
+
 def generate_alerts(df: pd.DataFrame, s: Settings) -> list[Alert]:
     """Run all rules and merge hits into one alert per account, highest priority first.
 
@@ -153,17 +158,7 @@ def generate_alerts(df: pd.DataFrame, s: Settings) -> list[Alert]:
                 hits=sorted(hits, key=lambda h: h.rule_id),
                 total_amount=total,
                 priority=round(len(rule_ids) * total, 2),
+                severity=severity(len(rule_ids), total, s),
             )
         )
     return sorted(alerts, key=lambda a: (-a.priority, a.alert_id))
-
-
-def save_alerts(alerts: list[Alert], path: Path) -> None:
-    """Write alerts as JSON."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps([a.model_dump() for a in alerts], indent=1))
-
-
-def load_alerts(path: Path) -> list[Alert]:
-    """Read alerts written by :func:`save_alerts`."""
-    return [Alert.model_validate(a) for a in json.loads(path.read_text())]

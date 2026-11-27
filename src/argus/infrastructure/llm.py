@@ -1,41 +1,15 @@
-"""LLM layer: a small client protocol, a scripted FakeLLM for tests, and an Ollama client."""
+"""LLM clients: a scripted FakeLLM for tests and an Ollama client (protocol in domain.ports)."""
 
 from __future__ import annotations
 
 import json
 import time
 from collections.abc import Callable, Sequence
-from typing import Any, Protocol
+from typing import Any
 
-from pydantic import BaseModel
+from argus.domain.ports import LLMClient, LLMError, LLMResult, Message
 
-Message = dict[str, str]
-
-
-class LLMResult(BaseModel):
-    """Raw text plus parsed JSON (if any) and usage numbers."""
-
-    text: str
-    parsed: dict[str, Any] | None
-    prompt_tokens: int
-    completion_tokens: int
-    latency_ms: float
-
-
-class LLMError(RuntimeError):
-    """Raised when the LLM backend fails (timeout, connection, bad response)."""
-
-
-class LLMClient(Protocol):
-    """Anything that turns chat messages into an LLMResult."""
-
-    model_name: str
-
-    def generate(
-        self, messages: list[Message], json_schema: dict[str, Any] | None = None
-    ) -> LLMResult:
-        """Generate a completion for ``messages``, optionally constrained to ``json_schema``."""
-        ...
+__all__ = ["FakeLLM", "LLMClient", "LLMError", "LLMResult", "Message", "OllamaClient"]
 
 
 def parse_json(text: str) -> dict[str, Any] | None:

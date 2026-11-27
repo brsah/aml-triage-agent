@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from pandas.testing import assert_frame_equal
 
-from aml_agent.data import SUSPICIOUS_PATTERNS, generate, load_accounts, load_transactions, save
+from argus.infrastructure.synthetic import (
+    SUSPICIOUS_PATTERNS,
+    generate,
+    load_accounts,
+    load_transactions,
+    save,
+)
 
 
 def test_t01_same_seed_identical() -> None:

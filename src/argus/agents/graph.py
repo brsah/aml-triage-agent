@@ -18,10 +18,15 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
-from aml_agent.config import Settings
-from aml_agent.llm import LLMClient
-from aml_agent.metrics import RunMetrics, add_latency, append_jsonl
-from aml_agent.models import (
+from argus.agents.prompts import (
+    PROMPT_VERSION,
+    assessment_schema,
+    build_assess_messages,
+    shown_transactions,
+)
+from argus.application.tools import ToolError, Tools
+from argus.config import Settings
+from argus.domain.models import (
     Alert,
     ApprovalInput,
     Assessment,
@@ -34,14 +39,9 @@ from aml_agent.models import (
     TriageResult,
     VerifyResult,
 )
-from aml_agent.prompts import (
-    PROMPT_VERSION,
-    assessment_schema,
-    build_assess_messages,
-    shown_transactions,
-)
-from aml_agent.tools import ToolError, Tools
-from aml_agent.verifier import parse_assessment, verify
+from argus.domain.ports import LLMClient
+from argus.domain.verifier import parse_assessment, verify
+from argus.monitoring.run_metrics import RunMetrics, add_latency, append_jsonl
 
 RULE_QUERIES = {
     "structuring": "structuring multiple cash deposits below the currency transaction report "
@@ -93,7 +93,7 @@ def _timed(name: str, fn: Node) -> Node:
     return wrapper
 
 
-def _safe(errors: list[str], name: str, call: Callable[[], T], default: T) -> T:
+def _safe[T](errors: list[str], name: str, call: Callable[[], T], default: T) -> T:
     """Run a tool call; on failure record a structured error and return ``default``."""
     try:
         return call()

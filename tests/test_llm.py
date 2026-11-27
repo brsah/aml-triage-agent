@@ -7,8 +7,8 @@ from typing import Any
 import httpx
 import pytest
 
-from aml_agent.llm import LLMError, OllamaClient
-from aml_agent.prompts import assessment_schema
+from argus.agents.prompts import assessment_schema
+from argus.infrastructure.llm import LLMError, OllamaClient
 
 
 class _Resp:

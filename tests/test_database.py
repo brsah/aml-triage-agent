@@ -1,0 +1,114 @@
+"""PostgreSQL integration tests (T44-T48). Marked `db`: they need ARGUS_TEST_DATABASE_URL
+pointing at a disposable PostgreSQL 16 + pgvector database whose name ends in ``_test``."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pandas as pd
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+
+from argus.application.tools import Tools
+from argus.bootstrap import ingest_frames, run_rules
+from argus.config import Settings
+from argus.database.repositories import (
+    AlertRepository,
+    AuditRepository,
+    SqlTransactionSource,
+    load_account_view,
+)
+from argus.database.session import unit_of_work
+from argus.database.vector_store import PgVectorStore
+from argus.domain.errors import ToolError
+from argus.domain.models import Chunk
+from argus.domain.rules import generate_alerts
+from argus.infrastructure.memory_store import InMemoryTransactionSource
+from argus.infrastructure.synthetic import generate
+from argus.rag.embedders import HashingEmbedder
+
+pytestmark = pytest.mark.db
+
+
+def _sorted(df: pd.DataFrame) -> pd.DataFrame:
+    return df.sort_values(["txn_id", "direction"]).reset_index(drop=True)
+
+
+def test_t44_ingest_is_idempotent_and_view_round_trips(db_factory: Any) -> None:
+    """T44: ingesting generated data twice inserts once; the stored account view equals the
+    generator's view."""
+    data = generate(n_accounts=40, days=20, seed=3)
+    n_acc, n_tx = ingest_frames(db_factory, data.transactions, data.accounts)
+    assert n_acc == 40 and n_tx == len(data.transactions)
+    assert ingest_frames(db_factory, data.transactions, data.accounts) == (0, 0)
+    with db_factory() as s:
+        view = load_account_view(s)
+    pd.testing.assert_frame_equal(
+        _sorted(view), _sorted(data.transactions), check_dtype=False, check_exact=False
+    )
+
+
+def test_t45_sql_source_matches_in_memory_tools(db_factory: Any, settings: Settings) -> None:
+    """T45: tools over PostgreSQL return the same summary/transactions/counterparties as the
+    in-memory source; unknown accounts raise not_found."""
+    data = generate(n_accounts=30, days=20, seed=5)
+    ingest_frames(db_factory, data.transactions, data.accounts)
+    sql = Tools(SqlTransactionSource(db_factory), None, settings)
+    mem = Tools(InMemoryTransactionSource(data.transactions, data.accounts), None, settings)
+    acc = "ACC00003"
+    assert sql.get_account_summary(acc) == mem.get_account_summary(acc)
+    assert sql.get_transactions(acc, 30, 50) == mem.get_transactions(acc, 30, 50)
+    assert sql.get_counterparties(acc) == mem.get_counterparties(acc)
+    with pytest.raises(ToolError) as err:
+        sql.get_account_summary("NOPE")
+    assert err.value.code == "not_found"
+
+
+def test_t46_rules_persist_alerts_once_with_audit(db_factory: Any, settings: Settings) -> None:
+    """T46: run_rules stores exactly the alerts the rules produce, re-runs add none, and each
+    creation is audited."""
+    data = generate(n_accounts=120, days=40, seed=11)
+    ingest_frames(db_factory, data.transactions, data.accounts)
+    expected = generate_alerts(data.transactions, settings)
+    new = run_rules(settings, db_factory)
+    assert sorted(new) == sorted(a.alert_id for a in expected) and new
+    assert run_rules(settings, db_factory) == []
+    with db_factory() as s:
+        stored = AlertRepository(s).list()
+        events = AuditRepository(s).recent(limit=1000, activities=["alert_creation"])
+    assert [a for a, _ in stored] == expected
+    assert {st for _, st in stored} == {"open"}
+    assert sorted(e["details"]["alert_id"] for e in events) == sorted(new)
+
+
+def test_t47_pgvector_retrieval_and_filter(db_factory: Any) -> None:
+    """T47: pgvector cosine search finds the source chunk, filters by doc_type, upserts."""
+    store = PgVectorStore(db_factory, HashingEmbedder(dim=1024))
+    chunks = [
+        Chunk(chunk_id="c1", doc="ctr", page=1, text="cash deposits below the 10,000 threshold"),
+        Chunk(chunk_id="c2", doc="mule", page=2, text="many senders then rapid outgoing wires"),
+        Chunk(chunk_id="c3", doc="policy", page=1, text="ten distinct senders", doc_type="policy"),
+    ]
+    assert store.add(chunks) == 3 and store.add(chunks[:1]) == 1 and store.count() == 3
+    res = store.retrieve("rapid outgoing wires from many senders", k=2, threshold=0.1)
+    assert res.chunks[0].chunk_id == "c2" and not res.no_answer
+    pol = store.retrieve("senders", k=5, threshold=0.0, doc_type="policy")
+    assert [c.chunk_id for c in pol.chunks] == ["c3"]
+    with pytest.raises(ValueError):
+        PgVectorStore(db_factory, HashingEmbedder(dim=64))
+
+
+def test_t48_audit_log_is_append_only(db_factory: Any) -> None:
+    """T48: audit rows can be inserted but never updated, deleted, or truncated."""
+    with unit_of_work(db_factory) as s:
+        event_id = AuditRepository(s).append("alice", "login", {"ip": "10.0.0.1"})
+    for stmt in (
+        f"UPDATE audit_logs SET actor = 'mallory' WHERE event_id = {event_id}",
+        "DELETE FROM audit_logs",
+        "TRUNCATE audit_logs",
+    ):
+        with pytest.raises(DBAPIError, match="append-only"), unit_of_work(db_factory) as s:
+            s.execute(text(stmt))
+    with db_factory() as s:
+        assert AuditRepository(s).recent()[0]["actor"] == "alice"

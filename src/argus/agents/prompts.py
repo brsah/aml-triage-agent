@@ -5,10 +5,10 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from aml_agent.config import Settings
-from aml_agent.guardrails import wrap_untrusted
-from aml_agent.llm import Message
-from aml_agent.models import Assessment, Evidence, Failure, RetrievedChunk, TransactionView
+from argus.config import Settings
+from argus.domain.guardrails import wrap_untrusted
+from argus.domain.models import Assessment, Evidence, Failure, RetrievedChunk, TransactionView
+from argus.domain.ports import Message
 
 # v1 -> v2: the 3B model copied the placeholder "doc:3:c0012" from the v1 example into its
 # citations, so v2 lists the allowed ids explicitly and constrains decoding with enums

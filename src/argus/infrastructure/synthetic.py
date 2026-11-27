@@ -14,24 +14,19 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from argus.domain.ledger import ACCOUNT_VIEW_COLUMNS
+
 SUSPICIOUS_PATTERNS = ("structuring", "rapid_pass_through", "fan_in")
 BENIGN_PATTERNS = ("benign_payroll", "benign_merchant", "benign_cash_business")
 START = datetime(2026, 1, 1)
-TXN_COLUMNS = [
-    "txn_id",
-    "timestamp",
-    "account_id",
-    "counterparty",
-    "direction",
-    "amount",
-    "channel",
-    "memo",
-]
+TXN_COLUMNS = ACCOUNT_VIEW_COLUMNS
 
 FIRST = ["Maria", "Wei", "Aisha", "John", "Priya", "Carlos", "Fatima", "Olga", "Kwame", "Yuki"]
 FIRST += ["Ahmed", "Emily", "Raj", "Sofia", "Dmitri", "Chen", "Grace", "Luis", "Amara", "Hans"]
 LAST = ["Garcia", "Zhang", "Khan", "Smith", "Patel", "Silva", "Hassan", "Ivanova", "Mensah"]
 LAST += ["Tanaka", "Ali", "Brown", "Sharma", "Rossi", "Petrov", "Li", "Okafor", "Lopez", "Muller"]
+OCCUPATIONS = ["engineer", "teacher", "nurse", "retail worker", "accountant", "driver"]
+OCCUPATIONS += ["student", "small business owner", "consultant", "retired", "chef", "farmer"]
 MERCHANTS = ["GROCER", "FUEL-STOP", "CAFE", "PHARMACY", "BOOKSHOP", "TRANSIT", "ONLINE-RETAIL"]
 
 
@@ -178,6 +173,22 @@ def _assign_patterns(rng: np.random.Generator, accounts: list[str]) -> list[tupl
     return out
 
 
+def _profiles(rng: np.random.Generator, ids: list[str], names: list[str]) -> pd.DataFrame:
+    """Customer profile per account (one customer per account). A separate RNG stream keeps
+    the transaction stream identical to v1 for the same seed."""
+    opened = [START - timedelta(days=int(d)) for d in rng.integers(30, 3650, size=len(ids))]
+    return pd.DataFrame(
+        {
+            "account_id": ids,
+            "customer_id": [f"C{a[3:]}" for a in ids],
+            "customer_name": names,
+            "country": "US",
+            "occupation": [str(rng.choice(OCCUPATIONS)) for _ in ids],
+            "opened_at": pd.to_datetime(opened),
+        }
+    )
+
+
 def generate(n_accounts: int = 500, days: int = 60, seed: int = 42) -> GeneratedData:
     """Generate transactions, accounts, and (separate) labels deterministically from ``seed``."""
     rng = np.random.default_rng(seed)
@@ -198,17 +209,23 @@ def generate(n_accounts: int = 500, days: int = 60, seed: int = 42) -> Generated
     tx = tx.reset_index(drop=True)
     tx.insert(0, "txn_id", [f"T{i:07d}" for i in range(1, len(tx) + 1)])
     tx["timestamp"] = pd.to_datetime(tx["timestamp"])
-    accounts = pd.DataFrame({"account_id": ids, "customer_name": names})
+    accounts = _profiles(np.random.default_rng(seed + 1), ids, names)
     labels = pd.DataFrame(planted, columns=["account_id", "pattern", "evasive"])
     return GeneratedData(tx[TXN_COLUMNS], accounts, labels)
 
 
+def save_labels(data: GeneratedData, out_dir: Path) -> None:
+    """Write ground-truth labels for ``eval/`` and ``ml/train.py`` only (never the database)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    data.labels.to_parquet(out_dir / "labels.parquet", index=False)
+
+
 def save(data: GeneratedData, out_dir: Path) -> None:
-    """Write transactions, accounts, and labels as separate parquet files."""
+    """Write transactions, accounts, and labels as separate parquet files (offline use)."""
     out_dir.mkdir(parents=True, exist_ok=True)
     data.transactions.to_parquet(out_dir / "transactions.parquet", index=False)
     data.accounts.to_parquet(out_dir / "accounts.parquet", index=False)
-    data.labels.to_parquet(out_dir / "labels.parquet", index=False)
+    save_labels(data, out_dir)
 
 
 def load_transactions(data_dir: Path) -> pd.DataFrame:
@@ -217,5 +234,5 @@ def load_transactions(data_dir: Path) -> pd.DataFrame:
 
 
 def load_accounts(data_dir: Path) -> pd.DataFrame:
-    """Load account metadata (id, customer name)."""
+    """Load account metadata (id, customer id/name, country, occupation, opened_at)."""
     return pd.read_parquet(data_dir / "accounts.parquet")

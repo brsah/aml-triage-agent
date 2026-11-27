@@ -1,4 +1,4 @@
-"""Command line: aml fetch-docs | generate | index | alerts | triage | ask | eval."""
+"""Command line: argus db-upgrade | fetch-docs | generate | index | alerts | triage | ask | eval."""
 
 from __future__ import annotations
 
@@ -8,50 +8,61 @@ import runpy
 import sys
 from pathlib import Path
 
-from aml_agent.config import Settings, get_settings
-from aml_agent.models import TriageResult
+from argus.config import Settings, get_settings
+from argus.domain.models import TriageResult
+
+
+def cmd_db_upgrade(_: Settings, __: argparse.Namespace) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    command.upgrade(Config("alembic.ini"), "head")
+    print("database schema at head")
 
 
 def cmd_fetch_docs(s: Settings, _: argparse.Namespace) -> None:
-    from aml_agent.rag import fetch_documents
+    from argus.rag.documents import fetch_documents
 
     fetched = fetch_documents(s.regulations_dir)
     print(f"fetched {len(fetched)} new document(s) into {s.regulations_dir}: {fetched}")
 
 
 def cmd_generate(s: Settings, a: argparse.Namespace) -> None:
-    from aml_agent.data import generate, save
-    from aml_agent.rules import generate_alerts, save_alerts
+    from argus.bootstrap import ingest_frames, run_rules, session_factory
+    from argus.infrastructure.synthetic import generate, save_labels
 
     data = generate(n_accounts=a.accounts, days=a.days, seed=a.seed)
-    save(data, s.generated_dir)
-    alerts = generate_alerts(data.transactions, s)
-    save_alerts(alerts, s.generated_dir / "alerts.json")
+    save_labels(data, s.generated_dir)  # eval/ml only; labels never enter the database
+    factory = session_factory(s)
+    n_acc, n_tx = ingest_frames(factory, data.transactions, data.accounts)
+    new_alerts = run_rules(s, factory)
     print(
-        f"{len(data.transactions)} transactions, {len(data.accounts)} accounts, "
-        f"{len(alerts)} alerts -> {s.generated_dir}"
+        f"ingested {n_tx} transactions, {n_acc} accounts; {len(new_alerts)} new alerts "
+        f"(labels -> {s.generated_dir})"
     )
 
 
 def cmd_index(s: Settings, _: argparse.Namespace) -> None:
-    from aml_agent.rag import RagIndex, SentenceTransformerEmbedder, chunk_pages, load_documents
+    from argus.bootstrap import embedder_from_settings, index_documents, session_factory
+    from argus.database.vector_store import PgVectorStore
 
-    pages = load_documents(s.regulations_dir)
-    if not pages:
-        sys.exit(f"no documents in {s.regulations_dir}; run `aml fetch-docs` first")
-    chunks = chunk_pages(pages, s.chunk_words, s.chunk_overlap)
-    RagIndex.build(chunks, SentenceTransformerEmbedder(s.embed_model)).save(s.index_dir)
-    docs = sorted({c.doc for c in chunks})
-    print(f"indexed {len(chunks)} chunks from {len(docs)} docs -> {s.index_dir}")
+    store = PgVectorStore(session_factory(s), embedder_from_settings(s))
+    n_chunks, n_docs = index_documents(s, store)
+    if not n_chunks:
+        sys.exit(f"no documents in {s.regulations_dir} or {s.policies_dir}")
+    print(f"indexed {n_chunks} chunks from {n_docs} docs into pgvector")
 
 
 def cmd_alerts(s: Settings, a: argparse.Namespace) -> None:
-    from aml_agent.rules import load_alerts
+    from argus.bootstrap import session_factory
+    from argus.database.repositories import AlertRepository
 
-    for al in load_alerts(s.generated_dir / "alerts.json")[: a.top]:
+    with session_factory(s)() as session:
+        rows = AlertRepository(session).list(limit=a.top)
+    for al, status in rows:
         print(
-            f"{al.alert_id}  {al.account_id}  {','.join(al.rule_ids):<32} "
-            f"total={al.total_amount:>12,.2f}  priority={al.priority:>14,.2f}"
+            f"{al.alert_id}  {al.account_id}  {'+'.join(al.rule_ids):<32} {al.severity:<6} "
+            f"{status:<10} total={al.total_amount:>12,.2f}  priority={al.priority:>14,.2f}"
         )
 
 
@@ -76,7 +87,7 @@ def _show(r: TriageResult) -> None:
 
 
 def cmd_triage(s: Settings, a: argparse.Namespace) -> None:
-    from aml_agent.runtime import load_runtime
+    from argus.bootstrap import load_runtime
 
     rt = load_runtime(s)
     alert_id = a.alert_id or rt.alerts[0].alert_id
@@ -96,14 +107,15 @@ def cmd_triage(s: Settings, a: argparse.Namespace) -> None:
 
 
 def cmd_ask(s: Settings, a: argparse.Namespace) -> None:
-    from aml_agent.rag import answer_question
-    from aml_agent.runtime import load_index, ollama_from_settings
+    from argus.bootstrap import embedder_from_settings, ollama_from_settings, session_factory
+    from argus.database.vector_store import PgVectorStore
+    from argus.rag.qa import answer_question
 
-    index = load_index(s)
-    if index is None:
-        sys.exit("index not built; run `aml index`")
+    store = PgVectorStore(session_factory(s), embedder_from_settings(s))
+    if not store.count():
+        sys.exit("document index is empty; run `argus index`")
     ans = answer_question(
-        index, ollama_from_settings(s), a.question, s.retrieve_k, s.no_answer_threshold
+        store, ollama_from_settings(s), a.question, s.retrieve_k, s.no_answer_threshold
     )
     print(ans.answer)
     for c in ans.citations:
@@ -116,15 +128,16 @@ def cmd_eval(_: Settings, __: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Entry point for the ``aml`` command."""
-    p = argparse.ArgumentParser(prog="aml", description=__doc__)
+    """Entry point for the ``argus`` command."""
+    p = argparse.ArgumentParser(prog="argus", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("db-upgrade", help="apply Alembic migrations to the configured database")
     sub.add_parser("fetch-docs", help="download public FinCEN PDFs")
-    g = sub.add_parser("generate", help="synthetic data + rule alerts")
+    g = sub.add_parser("generate", help="synthetic data -> database, then rule alerts")
     g.add_argument("--accounts", type=int, default=500)
     g.add_argument("--days", type=int, default=60)
     g.add_argument("--seed", type=int, default=42)
-    sub.add_parser("index", help="chunk + embed regulations into FAISS")
+    sub.add_parser("index", help="chunk + embed regulations and policies into pgvector")
     al = sub.add_parser("alerts", help="list alerts by priority")
     al.add_argument("--top", type=int, default=50)
     t = sub.add_parser("triage", help="run the agent on one alert, then approve/reject")
@@ -132,11 +145,12 @@ def main(argv: list[str] | None = None) -> None:
     t.add_argument("--top", action="store_true", help="triage the highest-priority alert")
     t.add_argument("--decision", choices=["approve", "reject", "skip"])
     t.add_argument("--note")
-    q = sub.add_parser("ask", help="cited Q&A over the regulations")
+    q = sub.add_parser("ask", help="cited Q&A over regulations and policies")
     q.add_argument("question")
     sub.add_parser("eval", help="run the real-LLM evaluation -> eval/report.md")
     args = p.parse_args(argv)
     handlers = {
+        "db-upgrade": cmd_db_upgrade,
         "fetch-docs": cmd_fetch_docs,
         "generate": cmd_generate,
         "index": cmd_index,

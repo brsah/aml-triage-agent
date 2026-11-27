@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from aml_agent.models import Assessment, Evidence, RetrievedChunk
-from aml_agent.verifier import extract_amounts, verify
+from argus.domain.models import Assessment, Evidence, RetrievedChunk
+from argus.domain.verifier import extract_amounts, verify
 
 A = dict[str, Any]
 

@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 Direction = Literal["in", "out"]
 RiskLevel = Literal["low", "medium", "high"]
+Severity = Literal["low", "medium", "high"]
+DocType = Literal["regulation", "policy"]
 Recommendation = Literal["close", "monitor", "escalate"]
 FailureCode = Literal[
     "schema_invalid",
@@ -55,6 +57,7 @@ class Alert(BaseModel):
     hits: list[RuleHit]
     total_amount: float
     priority: float
+    severity: Severity = "low"
 
     @property
     def txn_ids(self) -> list[str]:
@@ -105,6 +108,7 @@ class Chunk(BaseModel):
     doc: str
     page: int
     text: str
+    doc_type: DocType = "regulation"
 
     @property
     def citation(self) -> str:

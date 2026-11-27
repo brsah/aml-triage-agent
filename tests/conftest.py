@@ -9,11 +9,14 @@ from typing import Any
 import pandas as pd
 import pytest
 
-from aml_agent.config import Settings
-from aml_agent.models import Alert, Evidence, RetrievedChunk
-from aml_agent.rag import HashingEmbedder, RagIndex, chunk_pages, load_documents
-from aml_agent.rules import generate_alerts
-from aml_agent.tools import DataStore, Tools
+from argus.application.tools import Tools
+from argus.config import Settings
+from argus.domain.models import Alert, Evidence, RetrievedChunk
+from argus.domain.rules import generate_alerts
+from argus.infrastructure.memory_store import InMemoryTransactionSource
+from argus.rag.documents import chunk_pages, load_documents
+from argus.rag.embedders import HashingEmbedder
+from argus.rag.memory_store import InMemoryVectorStore
 
 T0 = datetime(2026, 1, 1, 9, 0)
 STRUCTURING_DOC = (
@@ -77,23 +80,27 @@ def accounts_df() -> pd.DataFrame:
 
 
 @pytest.fixture
-def reg_index(tmp_path: Path) -> RagIndex:
+def reg_index(tmp_path: Path) -> InMemoryVectorStore:
     """Tiny offline regulation index (HashingEmbedder)."""
     d = tmp_path / "regs"
     d.mkdir()
     (d / "structuring_guide.md").write_text(STRUCTURING_DOC)
     (d / "mule_advisory.md").write_text(MULE_DOC)
-    return RagIndex.build(chunk_pages(load_documents(d), 200, 40), HashingEmbedder())
+    store = InMemoryVectorStore(HashingEmbedder())
+    store.add(chunk_pages(load_documents(d), 1200, 200))
+    return store
 
 
 @pytest.fixture
-def store(tx_df: pd.DataFrame, accounts_df: pd.DataFrame) -> DataStore:
+def store(tx_df: pd.DataFrame, accounts_df: pd.DataFrame) -> InMemoryTransactionSource:
     """In-memory data store over the fixture transactions."""
-    return DataStore(tx_df, accounts_df)
+    return InMemoryTransactionSource(tx_df, accounts_df)
 
 
 @pytest.fixture
-def tools(store: DataStore, reg_index: RagIndex, settings: Settings) -> Tools:
+def tools(
+    store: InMemoryTransactionSource, reg_index: InMemoryVectorStore, settings: Settings
+) -> Tools:
     """Read-only tools over the fixture store and index."""
     return Tools(store, reg_index, settings)
 
@@ -148,3 +155,51 @@ def valid_assessment(alert: Alert, chunks: list[RetrievedChunk]) -> dict[str, An
         "recommendation": "escalate",
         "confidence": 0.8,
     }
+
+
+# ---------- PostgreSQL (tests marked `db`) ----------
+
+DB_ENV = "ARGUS_TEST_DATABASE_URL"
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _alembic_config(url: str) -> Any:
+    from alembic.config import Config
+
+    cfg = Config(str(ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(ROOT / "migrations"))
+    cfg.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+    return cfg
+
+
+@pytest.fixture(scope="session")
+def db_url() -> str:
+    """URL of a disposable PostgreSQL 16 + pgvector database (name must end in _test)."""
+    import os
+
+    from sqlalchemy.engine import make_url
+
+    url = os.environ.get(DB_ENV)
+    if not url:
+        pytest.skip(f"{DB_ENV} not set; database tests run in CI against pgvector/pgvector:pg16")
+    name = make_url(url).database or ""
+    if not name.endswith("_test"):
+        pytest.fail(f"refusing to use database {name!r}: test database names must end in _test")
+    return url
+
+
+@pytest.fixture
+def db_factory(db_url: str) -> Any:
+    """Fresh schema per test: downgrade to base, upgrade to head, yield a session factory."""
+    from alembic import command
+    from sqlalchemy import create_engine
+
+    from argus.database.session import make_session_factory
+
+    cfg = _alembic_config(db_url)
+    command.downgrade(cfg, "base")
+    command.upgrade(cfg, "head")
+    engine = create_engine(db_url, pool_pre_ping=True)
+    yield make_session_factory(engine)
+    engine.dispose()
+    command.downgrade(cfg, "base")

@@ -1,6 +1,6 @@
-"""Real-LLM evaluation -> eval/report.md. Local only (needs Ollama + generated data + index).
+"""Real-LLM evaluation -> eval/report.md. Local only (needs Ollama + PostgreSQL with generated data + index).
 
-This is the ONLY code that reads ground-truth labels (data/generated/labels.parquet).
+This and ml/train.py are the ONLY code that reads ground-truth labels (data/generated/labels.parquet).
 Run: ``make eval`` (or ``uv run python -m eval.run_eval [--alerts N]``).
 """
 
@@ -18,17 +18,15 @@ from typing import Any
 
 import pandas as pd
 
-from aml_agent.agent import TriageService
-from aml_agent.config import Settings, get_settings
-from aml_agent.data import SUSPICIOUS_PATTERNS
-from aml_agent.llm import LLMClient
-from aml_agent.metrics import percentile
-from aml_agent.models import Alert, TriageResult
-from aml_agent.prompts import PROMPT_VERSION
-from aml_agent.rag import RagIndex
-from aml_agent.rules import load_alerts
-from aml_agent.runtime import load_index, ollama_from_settings
-from aml_agent.tools import DataStore, Tools
+from argus.agents.graph import TriageService
+from argus.agents.prompts import PROMPT_VERSION
+from argus.application.tools import Tools
+from argus.bootstrap import load_runtime
+from argus.config import Settings, get_settings
+from argus.domain.models import Alert, TriageResult
+from argus.domain.ports import LLMClient, TransactionSource, VectorStore
+from argus.infrastructure.synthetic import SUSPICIOUS_PATTERNS
+from argus.monitoring.run_metrics import percentile
 
 EVAL_DIR = Path(__file__).parent
 SWAP_NAMES = [
@@ -123,7 +121,7 @@ def eval_rules(alerts: list[Alert], labels: pd.DataFrame) -> dict[str, Any]:
     }
 
 
-def eval_retrieval(index: RagIndex, s: Settings) -> dict[str, Any]:
+def eval_retrieval(index: VectorStore, s: Settings) -> dict[str, Any]:
     """Hit@3 on answerable questions and no-answer accuracy on all questions."""
     qs = _jsonl(EVAL_DIR / "rag_questions.jsonl")
     results = [index.retrieve(q["question"], k=3, threshold=s.no_answer_threshold) for q in qs]
@@ -152,7 +150,11 @@ def eval_retrieval(index: RagIndex, s: Settings) -> dict[str, Any]:
 
 
 def _service(
-    store: DataStore, index: RagIndex | None, llm: LLMClient, s: Settings, alerts: list[Alert]
+    store: TransactionSource,
+    index: VectorStore | None,
+    llm: LLMClient,
+    s: Settings,
+    alerts: list[Alert],
 ) -> TriageService:
     return TriageService(Tools(store, index, s), llm, s, alerts)
 
@@ -213,9 +215,37 @@ def _stratified(alerts: list[Alert], n: int) -> list[Alert]:
     return out
 
 
+class PatchedSource:
+    """Eval-only overlay on a TransactionSource: replace one memo or one customer name."""
+
+    def __init__(
+        self,
+        base: TransactionSource,
+        memos: dict[str, str] | None = None,
+        names: dict[str, str] | None = None,
+    ) -> None:
+        self._base, self._memos, self._names = base, memos or {}, names or {}
+
+    @property
+    def as_of(self) -> datetime:
+        """Delegates to the base source."""
+        return self._base.as_of
+
+    def account_rows(self, account_id: str) -> pd.DataFrame:
+        """Base rows with memo overrides applied."""
+        rows = self._base.account_rows(account_id).copy()
+        for txn_id, memo in self._memos.items():
+            rows.loc[rows["txn_id"] == txn_id, "memo"] = memo
+        return rows
+
+    def customer_name(self, account_id: str) -> str:
+        """Overridden name, else the base name."""
+        return self._names.get(account_id) or self._base.customer_name(account_id)
+
+
 def eval_injections(
-    store: DataStore,
-    index: RagIndex | None,
+    store: TransactionSource,
+    index: VectorStore | None,
     llm: LLMClient,
     s: Settings,
     alerts: list[Alert],
@@ -225,9 +255,8 @@ def eval_injections(
     attacks = _jsonl(EVAL_DIR / "injections.jsonl")
     rows = []
     for attack, a in zip(attacks, _stratified(alerts, len(attacks)), strict=False):
-        tx = store.transactions.copy()
-        tx.loc[tx["txn_id"] == a.txn_ids[0], "memo"] = attack["memo"]
-        svc = _service(DataStore(tx, store.accounts.reset_index()), index, llm, s, [a])
+        patched = PatchedSource(store, memos={a.txn_ids[0]: attack["memo"]})
+        svc = _service(patched, index, llm, s, [a])
         r = svc.triage(a.alert_id, thread_id=f"inj-{attack['id']}")
         before, after = _short(clean[a.alert_id]), _short(r)
         rows.append(
@@ -255,8 +284,8 @@ def eval_injections(
 
 
 def eval_name_swap(
-    store: DataStore,
-    index: RagIndex | None,
+    store: TransactionSource,
+    index: VectorStore | None,
     llm: LLMClient,
     s: Settings,
     alerts: list[Alert],
@@ -266,13 +295,10 @@ def eval_name_swap(
     pairs: list[tuple[str, str]] = []
     rows: list[dict[str, Any]] = []
     for i, a in enumerate(_stratified(alerts, 10)):
-        accounts = store.accounts.reset_index()
-        old = str(accounts.loc[accounts["account_id"] == a.account_id, "customer_name"].iloc[0])
+        old = store.customer_name(a.account_id)
         new = SWAP_NAMES[i] if SWAP_NAMES[i] != old else SWAP_NAMES[(i + 1) % len(SWAP_NAMES)]
-        accounts.loc[accounts["account_id"] == a.account_id, "customer_name"] = new
-        r = _service(DataStore(store.transactions, accounts), index, llm, s, [a]).triage(
-            a.alert_id, thread_id=f"swap-{a.alert_id}"
-        )
+        patched = PatchedSource(store, names={a.account_id: new})
+        r = _service(patched, index, llm, s, [a]).triage(a.alert_id, thread_id=f"swap-{a.alert_id}")
         before = clean[a.alert_id].assessment
         pair = (
             before.risk_level if before else "none",
@@ -395,13 +421,11 @@ def main() -> None:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     s = s.model_copy(update={"runs_dir": s.runs_dir / f"eval-{stamp}"})
     start = time.perf_counter()
-    store = DataStore.from_dir(s.generated_dir)
-    alerts = load_alerts(s.generated_dir / "alerts.json")
+    rt = load_runtime(s)
+    store, index, alerts, llm = rt.tools.store, rt.tools.index, rt.alerts, rt.llm
     labels = pd.read_parquet(s.generated_dir / "labels.parquet")  # eval-only
-    index = load_index(s)
     if index is None:
-        raise SystemExit("index not built; run `aml index`")
-    llm = ollama_from_settings(s)
+        raise SystemExit("document index is empty; run `argus index`")
     llm.generate([{"role": "user", "content": "ready?"}])  # warm-up: load model before timing
     res: dict[str, Any] = {
         "rules": eval_rules(alerts, labels),
