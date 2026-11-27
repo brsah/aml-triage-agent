@@ -11,14 +11,20 @@ from datetime import timedelta
 from argus.config import Settings
 from argus.domain.errors import ToolError
 from argus.domain.guardrails import detect_injection, wrap_untrusted
-from argus.domain.models import AccountSummary, Counterparty, RetrievalResult, TransactionView
+from argus.domain.models import (
+    AccountSummary,
+    Counterparty,
+    CustomerProfile,
+    RetrievalResult,
+    TransactionView,
+)
 from argus.domain.ports import TransactionSource, VectorStore
 
 __all__ = ["ToolError", "Tools"]
 
 
 class Tools:
-    """The four investigation tools shared by the agent, the API, and the MCP server."""
+    """Read-only investigation tools shared by the agent, the API, and the MCP server."""
 
     def __init__(
         self, store: TransactionSource, index: VectorStore | None, settings: Settings
@@ -43,6 +49,11 @@ class Tools:
             n_cash_deposits=int((inflow["channel"] == "cash").sum()),
         )
 
+    def get_customer_profile(self, account_id: str) -> CustomerProfile | None:
+        """KYC profile of the account owner (None when not on file)."""
+        self.store.account_rows(account_id)  # raises not_found for unknown accounts
+        return self.store.customer_profile(account_id)
+
     def get_transactions(
         self, account_id: str, days: int = 30, limit: int = 100
     ) -> list[TransactionView]:
@@ -65,6 +76,7 @@ class Tools:
                 amount=r.amount,
                 channel=r.channel,
                 memo=wrap_untrusted(str(r.memo)),
+                country=str(r.country),
                 injection_flags=detect_injection(str(r.memo)),
             )
             for r in rows.itertuples(index=False)

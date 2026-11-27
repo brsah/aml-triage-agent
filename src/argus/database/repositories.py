@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from argus.database.orm import AccountRow, AlertRow, AuditLogRow, CustomerRow, TransactionRow
 from argus.domain.errors import ToolError
 from argus.domain.ledger import LEDGER_COLUMNS, to_account_view
-from argus.domain.models import Alert, RuleHit
+from argus.domain.models import Alert, CustomerProfile, RuleHit
 
 BATCH = 5_000
 
@@ -138,6 +138,27 @@ class SqlTransactionSource:
                 .where(AccountRow.account_id == account_id)
             )
             return s.scalar(stmt) or "unknown"
+
+    def customer_profile(self, account_id: str) -> CustomerProfile | None:
+        """KYC profile joined from accounts and customers."""
+        with self._factory() as s:
+            stmt = (
+                select(CustomerRow, AccountRow.opened_at)
+                .join(AccountRow, AccountRow.customer_id == CustomerRow.customer_id)
+                .where(AccountRow.account_id == account_id)
+            )
+            row = s.execute(stmt).first()
+        if row is None:
+            return None
+        customer, opened = row
+        return CustomerProfile(
+            customer_id=customer.customer_id,
+            name=customer.name,
+            country=customer.country,
+            occupation=customer.occupation,
+            account_opened_at=pd.Timestamp(opened).tz_convert("UTC").tz_localize(None),
+            risk_score=None if customer.risk_score is None else float(customer.risk_score),
+        )
 
 
 def _alert_from_row(row: AlertRow) -> Alert:

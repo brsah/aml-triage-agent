@@ -16,7 +16,14 @@ import pandas as pd
 
 from argus.domain.ledger import ACCOUNT_VIEW_COLUMNS
 
-SUSPICIOUS_PATTERNS = ("structuring", "rapid_pass_through", "fan_in")
+SUSPICIOUS_PATTERNS = (
+    "structuring",
+    "rapid_pass_through",
+    "fan_in",
+    "high_risk_geography",
+    "abnormal_velocity",
+    "dormant_account",
+)
 BENIGN_PATTERNS = ("benign_payroll", "benign_merchant", "benign_cash_business")
 START = datetime(2026, 1, 1)
 TXN_COLUMNS = ACCOUNT_VIEW_COLUMNS
@@ -27,6 +34,7 @@ LAST = ["Garcia", "Zhang", "Khan", "Smith", "Patel", "Silva", "Hassan", "Ivanova
 LAST += ["Tanaka", "Ali", "Brown", "Sharma", "Rossi", "Petrov", "Li", "Okafor", "Lopez", "Muller"]
 OCCUPATIONS = ["engineer", "teacher", "nurse", "retail worker", "accountant", "driver"]
 OCCUPATIONS += ["student", "small business owner", "consultant", "retired", "chef", "farmer"]
+HIGH_RISK = ["IR", "KP", "SY", "CU", "MM"]
 MERCHANTS = ["GROCER", "FUEL-STOP", "CAFE", "PHARMACY", "BOOKSHOP", "TRANSIT", "ONLINE-RETAIL"]
 
 
@@ -48,7 +56,15 @@ class _Builder:
         self.rows: list[dict[str, Any]] = []
 
     def add(
-        self, acc: str, t: datetime, direction: str, amount: float, channel: str, cp: str, memo: str
+        self,
+        acc: str,
+        t: datetime,
+        direction: str,
+        amount: float,
+        channel: str,
+        cp: str,
+        memo: str,
+        country: str = "US",
     ) -> None:
         self.rows.append(
             {
@@ -59,6 +75,7 @@ class _Builder:
                 "amount": round(float(amount), 2),
                 "channel": channel,
                 "memo": memo,
+                "country": country,
             }
         )
 
@@ -155,14 +172,51 @@ def _cash_business(b: _Builder, acc: str) -> None:
             b.add(acc, b.at(day, 18), "in", b.uniform(1_500, 9_800), "cash", "CASH", "takings")
 
 
+def _geography(b: _Builder, acc: str, evasive: bool) -> None:
+    """2-3 wires to/from a high-risk jurisdiction (evasive: routed via an unlisted country)."""
+    start = b.start_day(10)
+    for i in range(int(b.rng.integers(2, 4))):
+        country = "TR" if evasive else str(b.rng.choice(HIGH_RISK))
+        direction = "out" if i % 2 == 0 else "in"
+        cp = f"INTL-{int(b.rng.integers(1, 999)):03d}"
+        amount = b.uniform(3_000, 20_000)
+        b.add(acc, b.at(start + i * 2), direction, amount, "wire", cp, "trade", country)
+
+
+def _velocity(b: _Builder, acc: str, evasive: bool) -> None:
+    """Burst of ~40 small transfers in 5 days after a quiet baseline (evasive: ~18)."""
+    n = 18 if evasive else int(b.rng.integers(35, 50))
+    start = max(b.days - 6.0, 0.0) if b.days < 35 else b.uniform(30, b.days - 6)
+    for _ in range(n):
+        cp = f"P2P-{int(b.rng.integers(1, 5000)):05d}"
+        direction = "out" if b.rng.random() < 0.6 else "in"
+        b.add(acc, b.at(start + b.uniform(0, 5)), direction, b.uniform(50, 900), "p2p", cp, "")
+
+
+def _dormant(b: _Builder, acc: str, evasive: bool) -> None:
+    """Remove ~35 days of activity, then move 8k-30k within 3 days (evasive: 25-day gap)."""
+    gap = 25.0 if evasive else 35.0
+    start = b.uniform(2, max(3.0, b.days - gap - 5))
+    lo, hi = START + timedelta(days=start), START + timedelta(days=start + gap)
+    b.rows = [r for r in b.rows if not (r["account_id"] == acc and lo <= r["timestamp"] < hi)]
+    total = b.uniform(8_000, 30_000)
+    cp = f"EXT-{int(b.rng.integers(1, 999)):03d}"
+    b.add(acc, b.at(start + gap + 0.5), "in", total, "wire", cp, "transfer")
+    for k in range(int(b.rng.integers(2, 4))):
+        out_cp = f"EXT-{int(b.rng.integers(1, 999)):03d}"
+        b.add(acc, b.at(start + gap + 1 + k * 0.7), "out", total * 0.3, "wire", out_cp, "")
+
+
 PLANTERS = {"structuring": _structuring, "rapid_pass_through": _pass_through, "fan_in": _fan_in}
+PLANTERS |= {"high_risk_geography": _geography, "abnormal_velocity": _velocity}
+PLANTERS |= {"dormant_account": _dormant}
 BENIGN = {"benign_payroll": _payroll, "benign_merchant": _merchant}
 BENIGN |= {"benign_cash_business": _cash_business}
 
 
 def _assign_patterns(rng: np.random.Generator, accounts: list[str]) -> list[tuple[str, str, bool]]:
-    """Pick ~5% suspicious accounts (1 in 4 evasive) and ~3% benign look-alikes."""
-    n_each = max(2, round(len(accounts) * 0.05 / 3))
+    """Pick ~6% suspicious accounts (1 in 4 evasive) and ~3% benign look-alikes."""
+    n_each = max(2, round(len(accounts) * 0.06 / len(SUSPICIOUS_PATTERNS)))
     n_benign = max(1, round(len(accounts) * 0.03 / 3))
     pool = list(rng.permutation(accounts))
     out: list[tuple[str, str, bool]] = []

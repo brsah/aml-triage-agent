@@ -124,6 +124,7 @@ class InvestigationRow(Base):
         CheckConstraint(
             "confidence_score IS NULL OR confidence_score BETWEEN 0 AND 1", name="confidence_range"
         ),
+        Index("ix_investigations_alert_created", "alert_id", "created_at"),
     )
 
     investigation_id: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -136,6 +137,8 @@ class InvestigationRow(Base):
     verification: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     metrics: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    started_by: Mapped[str] = mapped_column(String(200), server_default="system")
     created_at: Mapped[datetime] = _now()
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

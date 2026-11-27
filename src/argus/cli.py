@@ -3,21 +3,28 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import runpy
 import sys
 from pathlib import Path
 
 from argus.config import Settings, get_settings
-from argus.domain.models import TriageResult
+from argus.domain.models import APPROVAL_STATUS, TriageResult
+
+ACTIONS = list(APPROVAL_STATUS)
 
 
-def cmd_db_upgrade(_: Settings, __: argparse.Namespace) -> None:
+def cmd_db_upgrade(s: Settings, _: argparse.Namespace) -> None:
     from alembic import command
     from alembic.config import Config
 
+    from argus.bootstrap import postgres_checkpointer
+
     command.upgrade(Config("alembic.ini"), "head")
-    print("database schema at head")
+    _, close = postgres_checkpointer(s, setup=True)  # LangGraph checkpoint tables
+    close()
+    print("database schema at head (including LangGraph checkpoint tables)")
 
 
 def cmd_fetch_docs(s: Settings, _: argparse.Namespace) -> None:
@@ -58,21 +65,21 @@ def cmd_alerts(s: Settings, a: argparse.Namespace) -> None:
     from argus.database.repositories import AlertRepository
 
     with session_factory(s)() as session:
-        rows = AlertRepository(session).list(limit=a.top)
+        rows = AlertRepository(session).list(status=a.status, limit=a.top)
     for al, status in rows:
         print(
             f"{al.alert_id}  {al.account_id}  {'+'.join(al.rule_ids):<32} {al.severity:<6} "
-            f"{status:<10} total={al.total_amount:>12,.2f}  priority={al.priority:>14,.2f}"
+            f"{status:<18} total={al.total_amount:>12,.2f}  priority={al.priority:>14,.2f}"
         )
 
 
 def _show(r: TriageResult) -> None:
     flag = "VERIFIED" if r.status == "verified" else "UNVERIFIED - review with extra care"
-    print(f"\n=== {r.alert_id}: {flag} (attempts={r.attempts}) ===")
-    if r.assessment is None:
-        print("No parseable assessment. Raw output:\n" + r.raw_output)
+    print(f"\n=== {r.alert_id} / {r.investigation_id}: {flag} (attempts={r.attempts}) ===")
+    if r.report is not None:
+        print(json.dumps(r.report.model_dump(mode="json"), indent=2))
     else:
-        print(json.dumps(r.assessment.model_dump(), indent=2))
+        print("No report. Raw output:\n" + r.raw_output)
     for f in r.verification.failures:
         print(f"  verifier: {f.code}: {f.detail}")
     for txn, flags in r.guardrail_flags.items():
@@ -86,28 +93,41 @@ def _show(r: TriageResult) -> None:
     )
 
 
+def _top_open_alert(s: Settings) -> str:
+    from argus.bootstrap import session_factory
+    from argus.database.repositories import AlertRepository
+
+    with session_factory(s)() as session:
+        top = AlertRepository(session).list(status="open", limit=1)
+    if not top:
+        sys.exit("no open alerts; run `argus generate`")
+    return top[0][0].alert_id
+
+
 def cmd_triage(s: Settings, a: argparse.Namespace) -> None:
     from argus.bootstrap import load_runtime
 
+    user = f"cli:{getpass.getuser()}"
+    alert_id = a.alert_id or _top_open_alert(s)
     rt = load_runtime(s)
-    alert_id = a.alert_id or rt.alerts[0].alert_id
-    _show(rt.service.triage(alert_id))
-    action = a.decision
-    while action not in {"approve", "reject", "skip"}:
-        action = input("\nanalyst decision [approve/reject/skip]: ").strip().lower()
-    if action == "skip":
-        print("left pending; no decision recorded")
-        return
-    note = a.note if a.note is not None else input("note: ")
-    d = rt.service.decide(alert_id, action, note)
-    print(
-        f"decision saved: {d.action} ({d.status}, prompt {d.prompt_version}) -> "
-        f"{s.runs_dir / 'decisions.jsonl'}"
-    )
+    try:
+        _show(rt.service.triage(alert_id, actor=user))
+        choices = {*ACTIONS, "skip"}
+        action = a.decision
+        while action not in choices:
+            action = input(f"\nanalyst decision [{'/'.join(sorted(choices))}]: ").strip().lower()
+        if action == "skip":
+            print("left pending; decide later via the API or dashboard")
+            return
+        note = a.note if a.note is not None else input("note: ")
+        d = rt.service.decide(alert_id, action, note, analyst=user)
+        print(f"decision saved: {d.action} ({d.status}, prompt {d.prompt_version})")
+    finally:
+        rt.close()
 
 
 def cmd_ask(s: Settings, a: argparse.Namespace) -> None:
-    from argus.bootstrap import embedder_from_settings, ollama_from_settings, session_factory
+    from argus.bootstrap import embedder_from_settings, llm_from_settings, session_factory
     from argus.database.vector_store import PgVectorStore
     from argus.rag.qa import answer_question
 
@@ -115,7 +135,7 @@ def cmd_ask(s: Settings, a: argparse.Namespace) -> None:
     if not store.count():
         sys.exit("document index is empty; run `argus index`")
     ans = answer_question(
-        store, ollama_from_settings(s), a.question, s.retrieve_k, s.no_answer_threshold
+        store, llm_from_settings(s), a.question, s.retrieve_k, s.no_answer_threshold
     )
     print(ans.answer)
     for c in ans.citations:
@@ -127,11 +147,11 @@ def cmd_eval(_: Settings, __: argparse.Namespace) -> None:
     runpy.run_module("eval.run_eval", run_name="__main__")
 
 
-def main(argv: list[str] | None = None) -> None:
-    """Entry point for the ``argus`` command."""
+def build_parser() -> argparse.ArgumentParser:
+    """All sub-commands."""
     p = argparse.ArgumentParser(prog="argus", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("db-upgrade", help="apply Alembic migrations to the configured database")
+    sub.add_parser("db-upgrade", help="apply migrations (and LangGraph checkpoint tables)")
     sub.add_parser("fetch-docs", help="download public FinCEN PDFs")
     g = sub.add_parser("generate", help="synthetic data -> database, then rule alerts")
     g.add_argument("--accounts", type=int, default=500)
@@ -140,26 +160,34 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("index", help="chunk + embed regulations and policies into pgvector")
     al = sub.add_parser("alerts", help="list alerts by priority")
     al.add_argument("--top", type=int, default=50)
-    t = sub.add_parser("triage", help="run the agent on one alert, then approve/reject")
-    t.add_argument("alert_id", nargs="?", help="default: highest-priority alert")
-    t.add_argument("--top", action="store_true", help="triage the highest-priority alert")
-    t.add_argument("--decision", choices=["approve", "reject", "skip"])
+    al.add_argument("--status", default=None)
+    t = sub.add_parser("triage", help="investigate one alert, then record a human decision")
+    t.add_argument("alert_id", nargs="?", help="default: highest-priority open alert")
+    t.add_argument("--top", action="store_true", help="investigate the top open alert")
+    t.add_argument("--decision", choices=[*ACTIONS, "skip"])
     t.add_argument("--note")
     q = sub.add_parser("ask", help="cited Q&A over regulations and policies")
     q.add_argument("question")
     sub.add_parser("eval", help="run the real-LLM evaluation -> eval/report.md")
-    args = p.parse_args(argv)
-    handlers = {
-        "db-upgrade": cmd_db_upgrade,
-        "fetch-docs": cmd_fetch_docs,
-        "generate": cmd_generate,
-        "index": cmd_index,
-        "alerts": cmd_alerts,
-        "triage": cmd_triage,
-        "ask": cmd_ask,
-        "eval": cmd_eval,
-    }
-    handlers[args.cmd](get_settings(), args)
+    return p
+
+
+HANDLERS = {
+    "db-upgrade": cmd_db_upgrade,
+    "fetch-docs": cmd_fetch_docs,
+    "generate": cmd_generate,
+    "index": cmd_index,
+    "alerts": cmd_alerts,
+    "triage": cmd_triage,
+    "ask": cmd_ask,
+    "eval": cmd_eval,
+}
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Entry point for the ``argus`` command."""
+    args = build_parser().parse_args(argv)
+    HANDLERS[args.cmd](get_settings(), args)
 
 
 if __name__ == "__main__":

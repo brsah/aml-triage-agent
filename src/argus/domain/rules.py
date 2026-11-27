@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from argus.config import Settings
+from argus.domain.ledger import with_country
 from argus.domain.models import Alert, RuleHit, Severity
 
 
@@ -123,6 +124,113 @@ def fan_in(df: pd.DataFrame, s: Settings) -> list[RuleHit]:
     return hits
 
 
+def high_risk_geography(df: pd.DataFrame, s: Settings) -> list[RuleHit]:
+    """Any transaction with a counterparty in a configured high-risk country."""
+    risky = {c.upper() for c in s.high_risk_countries}
+    view = with_country(df)
+    cand = view[view["country"].str.upper().isin(risky) & (view["amount"] >= s.geo_min_amount)]
+    hits = []
+    for acc, g in _by_account(cand):
+        total = float(g["amount"].sum())
+        countries = ", ".join(sorted(set(g["country"].str.upper())))
+        hits.append(
+            RuleHit(
+                rule_id="high_risk_geography",
+                account_id=acc,
+                txn_ids=list(g["txn_id"]),
+                total_amount=round(total, 2),
+                explanation=(
+                    f"{len(g)} transactions totalling {total:,.2f} with counterparties in "
+                    f"high-risk jurisdictions ({countries})."
+                ),
+            )
+        )
+    return hits
+
+
+def abnormal_velocity(df: pd.DataFrame, s: Settings) -> list[RuleHit]:
+    """Transactions in a W-day window >= multiplier x the account's own baseline rate."""
+    w, b = s.velocity_window_days, s.velocity_baseline_days
+    hits = []
+    for acc, g in _by_account(df):
+        days = g["timestamp"].dt.floor("D")
+        counts = days.value_counts().sort_index()
+        if counts.empty:
+            continue
+        daily = counts.reindex(pd.date_range(counts.index[0], counts.index[-1]), fill_value=0)
+        best: tuple[float, pd.Timestamp, int, float] | None = None
+        for end in range(w + b - 1, len(daily)):
+            window = int(daily.iloc[end - w + 1 : end + 1].sum())
+            baseline = float(daily.iloc[end - w - b + 1 : end - w + 1].sum()) * w / b
+            ratio = window / max(baseline, 1.0)
+            qualifies = window >= s.velocity_min_txns and ratio >= s.velocity_multiplier
+            if qualifies and (best is None or ratio > best[0]):
+                best = (ratio, daily.index[end], window, baseline)
+        if best is None:
+            continue
+        ratio, end_day, window, baseline = best
+        start_day = end_day - pd.Timedelta(days=w - 1)
+        rows = g[(days >= start_day) & (days <= end_day)]
+        total = float(rows["amount"].sum())
+        hits.append(
+            RuleHit(
+                rule_id="abnormal_velocity",
+                account_id=acc,
+                txn_ids=list(rows["txn_id"]),
+                total_amount=round(total, 2),
+                explanation=(
+                    f"{window} transactions in {w} days ending {end_day:%Y-%m-%d} versus a "
+                    f"baseline of {baseline:.1f} per {w} days ({ratio:.1f}x), "
+                    f"totalling {total:,.2f}."
+                ),
+            )
+        )
+    return hits
+
+
+def dormant_account(df: pd.DataFrame, s: Settings) -> list[RuleHit]:
+    """A gap of >= D days without activity, then >= min amount moved within R days."""
+    gap = np.timedelta64(s.dormant_days, "D")
+    react = np.timedelta64(s.dormant_reactivation_days, "D")
+    hits = []
+    for acc, g in _by_account(df):
+        ts = g["timestamp"].to_numpy()
+        for i in range(1, len(g)):
+            if ts[i] - ts[i - 1] < gap:
+                continue
+            j = int(np.searchsorted(ts, ts[i] + react, side="right"))
+            rows = g.iloc[i:j]
+            total = float(rows["amount"].sum())
+            if total < s.dormant_min_amount:
+                continue
+            idle = int((ts[i] - ts[i - 1]) / np.timedelta64(1, "D"))
+            hits.append(
+                RuleHit(
+                    rule_id="dormant_account",
+                    account_id=acc,
+                    txn_ids=list(rows["txn_id"]),
+                    total_amount=round(total, 2),
+                    explanation=(
+                        f"No transactions for {idle} days, then {len(rows)} transactions "
+                        f"totalling {total:,.2f} within {s.dormant_reactivation_days} days."
+                    ),
+                )
+            )
+            break
+    return hits
+
+
+RULES = (
+    structuring,
+    rapid_pass_through,
+    fan_in,
+    high_risk_geography,
+    abnormal_velocity,
+    dormant_account,
+)
+RULE_IDS = tuple(r.__name__ for r in RULES)
+
+
 def _alert_id(account_id: str, hits: list[RuleHit]) -> str:
     """Stable id from account, rules, and flagged transactions."""
     key = account_id + "|" + ",".join(sorted(h.rule_id for h in hits))
@@ -143,7 +251,7 @@ def generate_alerts(df: pd.DataFrame, s: Settings) -> list[Alert]:
     priority = number of rules hit x total flagged amount (sum of hit totals).
     """
     grouped: dict[str, list[RuleHit]] = defaultdict(list)
-    for rule in (structuring, rapid_pass_through, fan_in):
+    for rule in RULES:
         for hit in rule(df, s):
             grouped[hit.account_id].append(hit)
     alerts = []

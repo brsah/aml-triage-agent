@@ -46,7 +46,7 @@ Each phase ends with `make check` green and is committed separately.
 | Phase | Scope |
 |---|---|
 | 1 | Clean-architecture restructure (`argus` package, Python 3.12); PostgreSQL 16 schema via SQLAlchemy 2 + Alembic; repositories; pgvector store replacing FAISS; recursive chunking; BGE embeddings; sample internal policy. |
-| 2 | Six detection rules (adds high-risk geography, abnormal velocity, dormant account); 12-node investigation graph; 4 approval actions; Postgres-backed LangGraph checkpointer; investigations/approvals persisted. |
+| 2 | Six detection rules (adds high-risk geography, abnormal velocity, dormant account); 12-node investigation graph; 4 approval actions; Postgres-backed LangGraph checkpointer; investigations/approvals persisted; OpenAI and Azure OpenAI clients and embeddings. |
 | 3 | JWT/OAuth2 password flow, RBAC (admin/analyst/manager/auditor), immutable audit log, rate limiting, full endpoint set (Section 12). |
 | 4 | RabbitMQ queue + worker for investigations; Prometheus metrics, OpenTelemetry tracing, JSON logs, Grafana dashboards. |
 | 5 | XGBoost risk scoring (offline trainer + runtime scorer, score stored). |
@@ -197,5 +197,6 @@ ml/  eval/  tests/  terraform/  docker/  frontend/  docs/
 | Phase | Ids | Covers |
 |---|---|---|
 | 1 | T39–T48 | ledger ⇄ account view, severity, ORM/migrations, repositories, pgvector retrieval, recursive chunking, audit immutability, ingestion |
+| 2 | T49–T60 | geography/velocity/dormant rules, six planted typologies, unsupported-claim check, 12 independent nodes, four approval actions, deterministic risk, citation-safe report, OpenAI/Azure clients, persisted investigations, cross-process resume |
 
 Later phases append rows here.

@@ -12,8 +12,16 @@ RiskLevel = Literal["low", "medium", "high"]
 Severity = Literal["low", "medium", "high"]
 DocType = Literal["regulation", "policy"]
 Recommendation = Literal["close", "monitor", "escalate"]
+ApprovalAction = Literal["approve", "reject", "escalate", "request_more_information"]
+APPROVAL_STATUS: dict[str, str] = {
+    "approve": "approved",
+    "reject": "rejected",
+    "escalate": "escalated",
+    "request_more_information": "pending_information",
+}
 FailureCode = Literal[
     "schema_invalid",
+    "claim_unsupported",
     "citation_missing",
     "txn_unknown",
     "number_ungrounded",
@@ -79,6 +87,17 @@ class AccountSummary(BaseModel):
     n_cash_deposits: int
 
 
+class CustomerProfile(BaseModel):
+    """Know-your-customer view of the account owner (no labels, no ML features)."""
+
+    customer_id: str
+    name: str
+    country: str
+    occupation: str | None = None
+    account_opened_at: datetime | None = None
+    risk_score: float | None = Field(default=None, ge=0, le=100)
+
+
 class TransactionView(BaseModel):
     """Transaction as returned by tools: memo wrapped as untrusted, injection flags attached."""
 
@@ -89,6 +108,7 @@ class TransactionView(BaseModel):
     amount: float
     channel: str
     memo: str
+    country: str = "US"
     injection_flags: list[str] = Field(default_factory=list)
 
 
@@ -135,6 +155,7 @@ class Evidence(BaseModel):
 
     alert: Alert
     summary: AccountSummary | None = None
+    customer: CustomerProfile | None = None
     transactions: list[TransactionView] = Field(default_factory=list)
     counterparties: list[Counterparty] = Field(default_factory=list)
     errors: list[str] = Field(default_factory=list)
@@ -189,18 +210,69 @@ class VerifyResult(BaseModel):
     failures: list[Failure] = Field(default_factory=list)
 
 
+class RiskFactor(BaseModel):
+    """One deterministic contributor to the risk score."""
+
+    name: str
+    detail: str
+    points: float
+
+
+class RiskAssessment(BaseModel):
+    """Deterministic, rule-and-score based risk (computed before the LLM runs)."""
+
+    score: float = Field(ge=0, le=100)
+    level: RiskLevel
+    factors: list[RiskFactor]
+
+
+class EvidenceItem(BaseModel):
+    """A claim with the transactions and sources that support it."""
+
+    claim: str
+    txn_ids: list[str]
+    citations: list[str]
+
+
+class Citation(BaseModel):
+    """A regulation/policy source the recommendation relies on (always retrieved)."""
+
+    citation: str
+    doc: str
+    page: int
+    doc_type: DocType
+    excerpt: str
+
+
+class InvestigationReport(BaseModel):
+    """The agent's explainable output (SPEC Section 8), built only from verified parts."""
+
+    alert_id: str
+    status: Literal["verified", "unverified"]
+    summary: str
+    risk_assessment: RiskAssessment
+    llm_risk_level: RiskLevel | None
+    supporting_evidence: list[EvidenceItem]
+    regulation_citations: list[Citation]
+    confidence_score: float | None
+    recommendation: Recommendation | None
+
+
 class ApprovalInput(BaseModel):
     """Human input used to resume the graph."""
 
-    action: Literal["approve", "reject"]
-    note: str = ""
+    action: ApprovalAction
+    note: str = Field(default="", max_length=4000)
+    analyst: str = "unknown"
 
 
 class Decision(BaseModel):
-    """A finalized, human-approved (or rejected) triage decision."""
+    """A finalized human decision on an investigation (the only way a case is decided)."""
 
     alert_id: str
-    action: Literal["approve", "reject"]
+    investigation_id: str = ""
+    action: ApprovalAction
+    analyst: str = "unknown"
     note: str
     status: Literal["verified", "unverified"]
     risk_level: RiskLevel | None
@@ -215,6 +287,7 @@ class TriageResult(BaseModel):
     """What the analyst sees at the approval pause."""
 
     alert_id: str
+    investigation_id: str = ""
     status: Literal["verified", "unverified"]
     assessment: Assessment | None
     raw_output: str
@@ -224,6 +297,19 @@ class TriageResult(BaseModel):
     evidence_errors: list[str]
     citations: list[str]
     metrics: dict[str, Any]
+    report: InvestigationReport | None = None
+
+
+class InvestigationRecord(BaseModel):
+    """Persisted investigation state as seen by the API."""
+
+    investigation_id: str
+    alert_id: str
+    status: str
+    result: TriageResult | None = None
+    decisions: list[Decision] = Field(default_factory=list)
+    created_at: datetime
+    completed_at: datetime | None = None
 
 
 class AskResponse(BaseModel):

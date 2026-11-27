@@ -138,6 +138,23 @@ def _check_guilt(a: Assessment) -> list[Failure]:
     ]
 
 
+def _check_support(a: Assessment) -> list[Failure]:
+    """Every claim links to evidence; a non-low risk level needs at least one claim."""
+    failures = [
+        Failure(
+            code="claim_unsupported",
+            detail=f"reasons[{i}] has neither txn_ids nor citations",
+        )
+        for i, r in enumerate(a.reasons)
+        if not r.txn_ids and not r.citations
+    ]
+    if a.risk_level != "low" and not a.reasons:
+        failures.append(
+            Failure(code="claim_unsupported", detail=f"{a.risk_level} risk given without reasons")
+        )
+    return failures
+
+
 def _check_high_risk(a: Assessment) -> list[Failure]:
     if a.risk_level != "high":
         return []
@@ -162,6 +179,7 @@ def verify(
             + _check_txns(assessment, evidence)
             + _check_numbers(assessment, evidence, chunks)
             + _check_guilt(assessment)
+            + _check_support(assessment)
             + _check_high_risk(assessment)
         )
     return VerifyResult(passed=not failures, failures=failures)

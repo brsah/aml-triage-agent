@@ -203,7 +203,7 @@ def test_t37_metrics_tokens_and_latency_per_node(
     svc = make_service(tools, alert, settings, FakeLLM(["{bad", good_llm_reply]))
     svc.triage(alert.alert_id)
     (row,) = read_jsonl(settings.runs_dir / "metrics.jsonl")
-    nodes = {"gather_evidence", "retrieve_guidance", "assess", "verify"}
+    nodes = {"gather_evidence", "search_regulations", "llm_reasoning", "verify"}
     assert nodes <= set(row["node_latency_ms"]) and all(
         v > 0 for v in row["node_latency_ms"].values()
     )

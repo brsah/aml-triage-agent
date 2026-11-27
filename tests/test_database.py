@@ -112,3 +112,80 @@ def test_t48_audit_log_is_append_only(db_factory: Any) -> None:
             s.execute(text(stmt))
     with db_factory() as s:
         assert AuditRepository(s).recent()[0]["actor"] == "alice"
+
+
+def _seed_alert(db_factory: Any, settings: Settings) -> str:
+    data = generate(n_accounts=120, days=40, seed=11)
+    ingest_frames(db_factory, data.transactions, data.accounts)
+    return run_rules(settings, db_factory)[0]
+
+
+def _db_service(db_factory: Any, settings: Settings, checkpointer: Any = None) -> Any:
+    from argus.agents.graph import TriageService
+    from argus.bootstrap import alert_lookup
+    from argus.database.investigation_store import SqlInvestigationStore
+    from argus.infrastructure.llm import FakeLLM
+
+    tools = Tools(SqlTransactionSource(db_factory), None, settings)
+    reply = {
+        "risk_level": "low",
+        "summary": "Activity may warrant monitoring.",
+        "reasons": [],
+        "recommendation": "monitor",
+        "confidence": 0.4,
+    }
+    return TriageService(
+        tools,
+        FakeLLM([reply]),
+        settings,
+        [],
+        checkpointer,
+        store=SqlInvestigationStore(db_factory),
+        alert_lookup=alert_lookup(db_factory),
+    )
+
+
+def test_t59_investigation_and_approval_are_persisted(db_factory: Any, settings: Settings) -> None:
+    """T59: an investigation, its result, the approval, alert statuses, and audit events are
+    stored in PostgreSQL."""
+    alert_id = _seed_alert(db_factory, settings)
+    svc = _db_service(db_factory, settings)
+    result = svc.triage(alert_id, actor="analyst-1")
+    with db_factory() as s:
+        assert AlertRepository(s).get(alert_id)[1] == "awaiting_approval"  # type: ignore[index]
+    decision = svc.decide(alert_id, "escalate", note="send to FIU", analyst="manager-1")
+    record = svc.store.get(result.investigation_id)
+    assert (
+        record.status == "escalated" and record.result.investigation_id == result.investigation_id
+    )
+    assert [d.action for d in record.decisions] == ["escalate"]
+    assert record.decisions[0].analyst == "manager-1" == decision.analyst
+    with db_factory() as s:
+        assert AlertRepository(s).get(alert_id)[1] == "escalated"  # type: ignore[index]
+        activities = [e["activity"] for e in AuditRepository(s).recent(limit=10)]
+    assert activities[:3] == ["approval", "investigation", "investigation"]
+
+
+def test_t60_postgres_checkpointer_resumes_in_another_process(
+    db_factory: Any, settings: Settings, db_url: str
+) -> None:
+    """T60: an investigation started by one service instance is approved through a second
+    instance sharing only PostgreSQL (as API and worker replicas do)."""
+    from pydantic import SecretStr
+
+    from argus.bootstrap import postgres_checkpointer
+
+    s = settings.model_copy(update={"database_url": SecretStr(db_url)})
+    alert_id = _seed_alert(db_factory, s)
+    saver_a, close_a = postgres_checkpointer(s)
+    saver_b, close_b = postgres_checkpointer(s, setup=False)
+    try:
+        started = _db_service(db_factory, s, saver_a).triage(alert_id)
+        other = _db_service(db_factory, s, saver_b)
+        assert other.is_paused(alert_id)
+        decision = other.decide(alert_id, "approve", analyst="manager-2")
+        assert decision.investigation_id == started.investigation_id
+        assert other.alert_status(alert_id) == "approved"
+    finally:
+        close_a()
+        close_b()

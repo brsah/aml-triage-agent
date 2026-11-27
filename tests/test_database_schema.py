@@ -55,7 +55,7 @@ def test_t41_orm_compiles_to_postgres_ddl() -> None:
 
 
 def test_t42_migration_matches_orm_and_locks_audit_log() -> None:
-    """T42: the migration creates every ORM column, enables pgvector, and makes audit_logs
+    """T42: the migration chain creates every ORM column, enables pgvector, and makes audit_logs
     append-only with a trigger."""
     sql = _offline_sql()
     assert "CREATE EXTENSION IF NOT EXISTS vector" in sql
@@ -63,6 +63,7 @@ def test_t42_migration_matches_orm_and_locks_audit_log() -> None:
         m = re.search(rf"CREATE TABLE {name} \((.*?)\n\);", sql, flags=re.DOTALL)
         assert m, f"migration does not create {name}"
         created = set(re.findall(r"^\s+(\w+) ", m.group(1), flags=re.MULTILINE))
+        created |= set(re.findall(rf"ALTER TABLE {name} ADD COLUMN (\w+) ", sql))
         assert {c.name for c in table.columns} <= created, name
         for index in table.indexes:
             assert f"CREATE INDEX {index.name} " in sql, index.name

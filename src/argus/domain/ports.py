@@ -14,7 +14,14 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
-from argus.domain.models import Chunk, RetrievalResult
+from argus.domain.models import (
+    Chunk,
+    CustomerProfile,
+    Decision,
+    InvestigationRecord,
+    RetrievalResult,
+    TriageResult,
+)
 
 Message = dict[str, str]
 
@@ -64,6 +71,10 @@ class TransactionSource(Protocol):
         """Customer name for an account, or ``"unknown"``."""
         ...
 
+    def customer_profile(self, account_id: str) -> CustomerProfile | None:
+        """KYC profile of the account owner, or None if not on file."""
+        ...
+
 
 class Embedder(Protocol):
     """Turns texts into L2-normalised float32 vectors."""
@@ -95,4 +106,28 @@ class VectorStore(Protocol):
 
     def count(self) -> int:
         """Number of stored chunks."""
+        ...
+
+
+class InvestigationStore(Protocol):
+    """Persists investigations and human decisions (in memory, or PostgreSQL)."""
+
+    def create(self, investigation_id: str, alert_id: str, actor: str) -> None:
+        """Record that an investigation started."""
+        ...
+
+    def save_result(self, investigation_id: str, result: TriageResult) -> None:
+        """Store the agent's result at the human-approval pause."""
+        ...
+
+    def save_decision(self, investigation_id: str, decision: Decision) -> None:
+        """Store a human decision and update the alert/investigation status."""
+        ...
+
+    def get(self, investigation_id: str) -> InvestigationRecord | None:
+        """One investigation, or None."""
+        ...
+
+    def latest_for_alert(self, alert_id: str) -> InvestigationRecord | None:
+        """Most recent investigation of an alert, or None."""
         ...

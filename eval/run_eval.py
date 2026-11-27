@@ -23,7 +23,7 @@ from argus.agents.prompts import PROMPT_VERSION
 from argus.application.tools import Tools
 from argus.bootstrap import load_runtime
 from argus.config import Settings, get_settings
-from argus.domain.models import Alert, TriageResult
+from argus.domain.models import Alert, CustomerProfile, TriageResult
 from argus.domain.ports import LLMClient, TransactionSource, VectorStore
 from argus.infrastructure.synthetic import SUSPICIOUS_PATTERNS
 from argus.monitoring.run_metrics import percentile
@@ -241,6 +241,13 @@ class PatchedSource:
     def customer_name(self, account_id: str) -> str:
         """Overridden name, else the base name."""
         return self._names.get(account_id) or self._base.customer_name(account_id)
+
+    def customer_profile(self, account_id: str) -> CustomerProfile | None:
+        """Base profile with the overridden name."""
+        profile = self._base.customer_profile(account_id)
+        if profile is None or account_id not in self._names:
+            return profile
+        return profile.model_copy(update={"name": self._names[account_id]})
 
 
 def eval_injections(

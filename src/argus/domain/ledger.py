@@ -32,10 +32,21 @@ ACCOUNT_VIEW_COLUMNS = [
     "amount",
     "channel",
     "memo",
+    "country",
 ]
+DEFAULT_COUNTRY = "US"
 
 
-def to_ledger(view: pd.DataFrame, currency: str = "USD", country: str = "US") -> pd.DataFrame:
+def with_country(view: pd.DataFrame) -> pd.DataFrame:
+    """The view with a ``country`` column (counterparty country), defaulting to domestic."""
+    if "country" in view:
+        return view.assign(country=view["country"].fillna(DEFAULT_COUNTRY))
+    return view.assign(country=DEFAULT_COUNTRY)
+
+
+def to_ledger(
+    view: pd.DataFrame, currency: str = "USD", country: str = DEFAULT_COUNTRY
+) -> pd.DataFrame:
     """Convert an account view (one side per row) into ledger rows.
 
     ``in`` rows become ``counterparty -> account``; ``out`` rows ``account -> counterparty``.
@@ -67,6 +78,7 @@ def to_account_view(ledger: pd.DataFrame, internal_accounts: Collection[str]) ->
         "amount": ledger["amount"].astype(float),
         "channel": ledger["channel"],
         "memo": ledger["memo"].fillna(""),
+        "country": ledger["country"].fillna(DEFAULT_COUNTRY),
     }
     received = pd.DataFrame(
         {

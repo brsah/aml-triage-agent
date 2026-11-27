@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -40,6 +41,23 @@ class Settings(BaseSettings):
     # Fan-in: >= K distinct senders within W days.
     fanin_min_senders: int = 10
     fanin_window_days: int = 7
+    # High-risk geography: any transaction with a counterparty country on this list (ISO
+    # 3166-1 alpha-2) and amount >= min. Default: comprehensively sanctioned / FATF
+    # "call for action" jurisdictions; banks replace it with their own list.
+    high_risk_countries: list[str] = ["CU", "IR", "KP", "SY", "MM"]
+    geo_min_amount: float = 0.0
+    # Abnormal velocity: transactions in the last W days >= multiplier x the account's
+    # baseline rate (per W days, over the prior B days) and >= min count.
+    velocity_window_days: int = 7
+    velocity_baseline_days: int = 21
+    velocity_multiplier: float = 4.0
+    velocity_min_txns: int = 25
+    # Dormant account: a gap of >= D days without transactions, then >= min amount moved
+    # within R days of reactivation. The demo data spans 60 days, so D defaults to 30;
+    # production programmes typically use 180 days or more.
+    dormant_days: int = 30
+    dormant_reactivation_days: int = 14
+    dormant_min_amount: float = 5_000.0
     # Alert severity: high if >= 2 rules or total >= high; medium if total >= medium.
     severity_high_amount: float = 100_000.0
     severity_medium_amount: float = 25_000.0
@@ -53,9 +71,27 @@ class Settings(BaseSettings):
     chunk_chars: int = 1200
     chunk_overlap_chars: int = 200
     retrieve_k: int = 4
+    policy_k: int = 2
     no_answer_threshold: float = 0.6
 
-    # LLM
+    # LLM provider: "ollama" (local, default), "openai", or "azure_openai".
+    llm_provider: Literal["ollama", "openai", "azure_openai"] = "ollama"
+    openai_api_key: SecretStr | None = None
+    openai_base_url: str | None = None
+    openai_model: str = "gpt-4o-mini"
+    azure_openai_endpoint: str | None = None
+    azure_openai_api_key: SecretStr | None = None
+    azure_openai_api_version: str = "2024-10-21"
+    azure_openai_deployment: str | None = None
+    # Embedding provider: local sentence-transformers (BGE, default) or OpenAI/Azure
+    # text-embedding-3 shortened to embed_dim so the pgvector column stays the same.
+    embed_provider: Literal["sentence_transformers", "openai", "azure_openai"] = (
+        "sentence_transformers"
+    )
+    openai_embed_model: str = "text-embedding-3-large"
+    azure_openai_embed_deployment: str | None = None
+
+    # Ollama
     ollama_url: str = "http://localhost:11434"
     llm_model: str = "qwen2.5:3b"
     llm_temperature: float = 0.0

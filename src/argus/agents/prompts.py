@@ -7,7 +7,14 @@ from typing import Any
 
 from argus.config import Settings
 from argus.domain.guardrails import wrap_untrusted
-from argus.domain.models import Assessment, Evidence, Failure, RetrievedChunk, TransactionView
+from argus.domain.models import (
+    Assessment,
+    Evidence,
+    Failure,
+    RetrievedChunk,
+    RiskAssessment,
+    TransactionView,
+)
 from argus.domain.ports import Message
 
 # v1 -> v2: the 3B model copied the placeholder "doc:3:c0012" from the v1 example into its
@@ -16,7 +23,10 @@ from argus.domain.ports import Message
 # v2 -> v3: real runs showed the model keeping "high" with one reason across retries and
 # copying typology details (e.g. "different geographic areas") from guidance onto the account,
 # so v3 adds per-failure fix hints on retry and an explicit rule against that transfer.
-PROMPT_VERSION = "v3"
+# v3 -> v4 (Argus): adds the customer profile, counterparty country, internal-policy passages,
+# and the deterministic risk pre-assessment as context. The LLM still owns only the
+# narrative; the score is computed in code.
+PROMPT_VERSION = "v4"
 _BASE_SCHEMA = Assessment.model_json_schema()
 
 SYSTEM_PROMPT = """You are an AML (anti-money-laundering) triage assistant helping a human analyst.
@@ -73,6 +83,14 @@ def assessment_schema(citations: list[str], txn_ids: list[str]) -> dict[str, Any
     return schema
 
 
+def render_risk(risk: RiskAssessment | None) -> str:
+    """The deterministic pre-assessment, shown as context (the LLM may disagree, with reasons)."""
+    if risk is None:
+        return ""
+    factors = "; ".join(f"{f.detail} (+{f.points:g})" for f in risk.factors)
+    return f"Deterministic risk pre-assessment: {risk.level} ({factors})."
+
+
 def render_evidence(evidence: Evidence, settings: Settings) -> str:
     """Compact, line-oriented evidence block (flagged transactions first)."""
     alert = evidence.alert
@@ -87,16 +105,23 @@ def render_evidence(evidence: Evidence, settings: Settings) -> str:
             f"{_fmt_amount(s.total_in)}; total out {_fmt_amount(s.total_out)}; "
             f"{s.n_cash_deposits} cash deposits; {s.active_days} active days."
         )
+    if evidence.customer is not None:
+        cust = evidence.customer
+        opened = f"{cust.account_opened_at:%Y-%m-%d}" if cust.account_opened_at else "unknown"
+        lines.append(
+            f"Customer profile: occupation {cust.occupation or 'unknown'}; "
+            f"country {cust.country}; account opened {opened}."
+        )
     flagged = set(alert.txn_ids)
     lines.append(
         "Transactions (flagged first; id | time | direction | channel | amount | "
-        "counterparty | memo):"
+        "counterparty | country | memo):"
     )
     for t in shown_transactions(evidence, settings):
         mark = "*" if t.txn_id in flagged else " "
         lines.append(
             f"{mark}{t.txn_id} | {t.timestamp:%Y-%m-%d %H:%M} | {t.direction} | {t.channel} | "
-            f"{_fmt_amount(t.amount)} | {t.counterparty} | memo: {t.memo}"
+            f"{_fmt_amount(t.amount)} | {t.counterparty} | {t.country} | memo: {t.memo}"
         )
     lines.append("Top counterparties:")
     for c in evidence.counterparties[:5]:
@@ -118,17 +143,20 @@ def render_guidance(chunks: list[RetrievedChunk], settings: Settings) -> str:
     """Retrieved guidance with citation ids; text is untrusted."""
     if not chunks:
         return "Guidance: none retrieved. Do not add citations."
+    kinds = {c.citation: "policy" if c.doc_type == "policy" else "regulation" for c in chunks}
     lines = ["Allowed citation ids: " + ", ".join(c.citation for c in chunks)]
     lines.append("Guidance (each passage starts with its citation id in brackets):")
     for c in chunks:
         words = c.text.split()
         text = " ".join(words[: settings.prompt_chunk_words])
-        lines.append(f"[{c.citation}] {wrap_untrusted(text)}")
+        lines.append(f"[{c.citation}] ({kinds[c.citation]}) {wrap_untrusted(text)}")
     return "\n".join(lines)
 
 
 FIX_HINTS = {
     "schema_invalid": "Output exactly the JSON shape described; confidence is between 0 and 1.",
+    "claim_unsupported": "Give every reason txn_ids or citations, and give at least one "
+    "reason unless risk_level is low.",
     "citation_missing": "Use only ids from the 'Allowed citation ids' list.",
     "txn_unknown": "Use only transaction ids that appear in the evidence.",
     "number_ungrounded": "Copy amounts exactly from the evidence or remove them.",
@@ -145,10 +173,13 @@ def build_assess_messages(
     settings: Settings,
     previous_output: str | None = None,
     failures: list[Failure] | None = None,
+    risk: RiskAssessment | None = None,
 ) -> list[Message]:
     """Messages for the assess step; on retry, append the last output and its failures."""
+    risk_line = render_risk(risk)
+    block = render_evidence(evidence, settings) + (f"\n{risk_line}" if risk_line else "")
     user = (
-        f"{render_evidence(evidence, settings)}\n\n{render_guidance(chunks, settings)}\n\n"
+        f"{block}\n\n{render_guidance(chunks, settings)}\n\n"
         "Write the risk assessment JSON for the analyst."
     )
     messages: list[Message] = [

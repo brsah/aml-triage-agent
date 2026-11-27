@@ -15,7 +15,9 @@ def result_from_scored(
     query: str, scored: list[tuple[Chunk, float]], threshold: float
 ) -> RetrievalResult:
     """Build a RetrievalResult from (chunk, cosine score) pairs sorted best-first."""
-    found = [RetrievedChunk(**c.model_dump(), score=round(s, 4)) for c, s in scored]
+    found = [
+        RetrievedChunk(**c.model_dump(exclude={"score"}), score=round(s, 4)) for c, s in scored
+    ]
     no_answer = not found or found[0].score < threshold
     return RetrievalResult(query=query, chunks=found, no_answer=no_answer)
 
