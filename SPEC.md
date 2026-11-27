@@ -202,5 +202,6 @@ ml/  eval/  tests/  terraform/  docker/  frontend/  docs/
 | 4 | T69–T72 | RabbitMQ dispatch and delivery semantics, JSON logs with trace ids, rate limiters, recorded failures |
 | 5 | T74–T77 | label-free features, offline training + holdout metrics + runtime scoring, scores used by the agent, scores stored in PostgreSQL |
 | 6 | T78–T79 | real RabbitMQ round trip + dead-lettering, Redis rate limit shared across replicas |
+| 7 | frontend `src/test/app.test.tsx` | login, dashboard tiles, decision form + four-eyes in the UI, role-based controls, API client auth/errors |
 
 Later phases append rows here.
