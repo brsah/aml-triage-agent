@@ -231,3 +231,24 @@ def test_t73_sql_platform_stores(db_factory: Any, settings: Settings) -> None:
     assert alerts.list(status="closed") == [] and alerts.get("nope") is None
     events = audit.recent(limit=5, activity="alert_creation", actor="analyst")
     assert events and events[0].details["alert_id"] in new
+
+
+def test_t77_risk_scores_are_stored_on_customers(db_factory: Any, settings: Settings) -> None:
+    """T77: scoring writes 0-100 scores to customers.risk_score (CHECK-constrained) and the
+    SQL source returns them in the KYC profile the agent reads."""
+    from argus.database.platform_stores import SqlLedgerStore
+
+    data = generate(n_accounts=20, days=20, seed=4)
+    ingest_frames(db_factory, data.transactions, data.accounts)
+    ledger = SqlLedgerStore(db_factory)
+    accounts = ledger.accounts()
+    assert len(accounts) == 20 and set(accounts.columns) == {
+        "account_id",
+        "customer_id",
+        "opened_at",
+    }
+    assert ledger.set_risk_scores({"C00001": 87.456, "C00002": 3.0}) == 2
+    profile = ledger.customer_profile("ACC00001")
+    assert profile is not None and profile.risk_score == 87.46
+    with pytest.raises(DBAPIError):
+        ledger.set_risk_scores({"C00003": 150.0})

@@ -172,6 +172,19 @@ class InMemoryLedgerStore:
         """Account view over internal accounts."""
         return to_account_view(self._ledger, set(self._accounts["account_id"]))
 
+    def accounts(self) -> pd.DataFrame:
+        """Internal accounts (with whatever KYC columns were ingested)."""
+        return self._accounts.copy()
+
+    def set_risk_scores(self, scores: dict[str, float]) -> int:
+        """Write scores onto the accounts frame by customer id."""
+        if "customer_id" not in self._accounts:
+            return 0
+        mapped = self._accounts["customer_id"].map(scores)
+        self._accounts = self._accounts.assign(risk_score=mapped)
+        self._source = None
+        return int(mapped.notna().sum())
+
     def _view_source(self) -> InMemoryTransactionSource:
         if self._source is None:
             if self._ledger.empty:

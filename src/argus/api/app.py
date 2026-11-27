@@ -48,6 +48,7 @@ from argus.application.usecases import (
     generate_alerts_usecase,
     ingest_usecase,
     observe_decision,
+    score_customers,
     update_config,
 )
 from argus.auth.rbac import Permission, Role
@@ -398,6 +399,24 @@ def _platform_routes(app: FastAPI) -> None:
         return answer_question(
             platform.index, platform.llm, body.question, s.retrieve_k, s.no_answer_threshold
         )
+
+    @app.get("/model", tags=["risk"])
+    def model_info(platform: PlatformDep, _: AuthorizedUser) -> dict[str, Any]:
+        """Metadata and holdout metrics of the loaded risk model."""
+        if platform.scorer is None:
+            raise _not_found("risk model")
+        meta: dict[str, Any] = platform.scorer.meta.model_dump()
+        return meta
+
+    @app.post("/risk/score", tags=["risk"])
+    def score(platform: PlatformDep, user: Annotated[UserAccount, GENERATE]) -> dict[str, Any]:
+        """Re-score every customer with the XGBoost model (0-100, stored on the customer)."""
+        if platform.scorer is None:
+            raise HTTPException(503, "risk model not trained; run `make train`")
+        scores = score_customers(
+            platform.ledger, platform.scorer, platform.audit, platform.settings, user.username
+        )
+        return {"model_version": platform.scorer.meta.version, "customers_scored": len(scores)}
 
     @app.get("/analytics/dashboard", tags=["analytics"])
     def analytics_dashboard(platform: PlatformDep, _: AuthorizedUser) -> DashboardMetrics:

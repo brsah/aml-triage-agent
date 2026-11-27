@@ -51,6 +51,7 @@ class Platform:
     dispatcher: InvestigationDispatcher
     rate_limiter: RateLimiter
     ready: Callable[[], bool] = lambda: True
+    scorer: Any = None  # argus.ml.scorer.RiskScorer when a trained model is available
     closers: list[Callable[[], None]] = field(default_factory=list)
 
     @property
@@ -77,6 +78,7 @@ def in_memory_platform(
     accounts: pd.DataFrame | None = None,
     alerts: Sequence[Alert] = (),
     executor: Any = None,
+    scorer: Any = None,
 ) -> Platform:
     """A fully working single-process platform with no external services.
 
@@ -105,4 +107,5 @@ def in_memory_platform(
         config=InMemoryConfigStore(),
         dispatcher=InlineDispatcher(Investigator(service), executor),
         rate_limiter=MemoryRateLimiter(),
+        scorer=scorer,
     )

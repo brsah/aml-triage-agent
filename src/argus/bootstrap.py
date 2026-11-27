@@ -174,6 +174,13 @@ def alert_lookup(factory: sessionmaker[Session]) -> Callable[[str], Alert | None
     return lookup
 
 
+def load_scorer(s: Settings) -> Any:
+    """The trained risk model, or None when ``ml/train.py`` has not produced one."""
+    from argus.ml.scorer import MODEL_FILE, RiskScorer
+
+    return RiskScorer.load(s.model_dir) if (s.model_dir / MODEL_FILE).exists() else None
+
+
 def rate_limiter(s: Settings) -> RateLimiter:
     """Redis-backed when ``redis_url`` is set (multi-replica), else in-memory."""
     if s.redis_url is not None:
@@ -246,5 +253,6 @@ def load_platform(
         dispatcher=dispatcher,
         rate_limiter=rate_limiter(s),
         ready=database_ready(factory),
+        scorer=load_scorer(s),
         closers=closers,
     )

@@ -224,6 +224,14 @@ class LedgerStore(Protocol):
         """Account view of all transactions touching internal accounts."""
         ...
 
+    def accounts(self) -> pd.DataFrame:
+        """Internal accounts: account_id, customer_id, opened_at."""
+        ...
+
+    def set_risk_scores(self, scores: dict[str, float]) -> int:
+        """Store 0-100 risk scores by customer id; returns customers updated."""
+        ...
+
 
 class InvestigationDispatcher(Protocol):
     """Hands an investigation to whoever runs it (in-process, or a queue worker)."""

@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     # Paths
     data_dir: Path = Path("data")
     runs_dir: Path = Path("runs")
+    model_dir: Path = Path("models")  # trained XGBoost risk model (ml/train.py)
 
     # Database (SQLAlchemy URL, psycopg 3 driver). Credentials come from the environment or a
     # secrets manager in deployed environments; this default only matches the local compose.

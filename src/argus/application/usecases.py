@@ -164,3 +164,29 @@ def observe_decision(decision: Decision, paused_at: Any) -> None:
 
 
 FINAL_STATUSES = frozenset(APPROVAL_STATUS.values())
+
+
+def score_customers(
+    ledger: LedgerStore, scorer: Any, audit: AuditSink, s: Settings, actor: str
+) -> dict[str, float]:
+    """Score every account with the trained model and store one score per customer.
+
+    A customer with several accounts gets the highest account score.
+    """
+    from argus.ml.features import build_features
+
+    accounts = ledger.accounts()
+    feats = build_features(
+        ledger.account_view(), accounts, s.high_risk_countries, s.structuring_threshold
+    )
+    by_account = scorer.score(feats)
+    owner = accounts.set_index("account_id")["customer_id"]
+    by_customer = by_account.groupby(owner.reindex(by_account.index).to_numpy()).max()
+    scores = {str(c): float(v) for c, v in by_customer.items()}
+    updated = ledger.set_risk_scores(scores)
+    audit.append(
+        actor,
+        "model_scoring",
+        {"model_version": scorer.meta.version, "customers_scored": updated},
+    )
+    return scores

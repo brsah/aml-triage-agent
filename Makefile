@@ -2,7 +2,7 @@ UV ?= uv
 RUN = $(UV) run
 COMPOSE ?= docker compose
 
-.PHONY: setup check lint type test test-db cov docs demo eval serve worker mcp db-up db-down migrate frontend clean
+.PHONY: setup check lint type test test-db cov docs demo train eval serve worker mcp db-up db-down migrate frontend clean
 
 setup:  ## Install Python 3.12 + pinned deps (uv.lock)
 	$(UV) sync --python 3.12
@@ -36,9 +36,13 @@ docs:  ## Download the public regulatory PDFs listed in data/regulations/SOURCES
 
 demo: docs migrate  ## generate -> index -> alerts -> triage the top alert (needs Postgres + Ollama)
 	$(RUN) argus generate
+	$(RUN) argus score
 	$(RUN) argus index
 	$(RUN) argus alerts --top 5
 	$(RUN) argus triage --top
+
+train:  ## Train the XGBoost risk model on synthetic data -> models/
+	$(RUN) python -m ml.train --out models
 
 eval:  ## Real-LLM evaluation -> eval/report.md (local only)
 	$(RUN) python -m eval.run_eval

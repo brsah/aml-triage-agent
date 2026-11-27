@@ -7,12 +7,19 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pandas as pd
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from argus.database.orm import AlertRow, AuditLogRow, SystemConfigRow, UserRow
+from argus.database.orm import (
+    AccountRow,
+    AlertRow,
+    AuditLogRow,
+    CustomerRow,
+    SystemConfigRow,
+    UserRow,
+)
 from argus.database.repositories import (
     AlertRepository,
     SqlTransactionSource,
@@ -178,3 +185,22 @@ class SqlLedgerStore(SqlTransactionSource):
         """Account view of every transaction touching an internal account."""
         with self._factory() as s:
             return load_account_view(s)
+
+    def accounts(self) -> pd.DataFrame:
+        """Internal accounts with customer id and opening date."""
+        with self._factory() as s:
+            rows = s.execute(
+                select(AccountRow.account_id, AccountRow.customer_id, AccountRow.opened_at)
+            ).all()
+        return pd.DataFrame(rows, columns=["account_id", "customer_id", "opened_at"])
+
+    def set_risk_scores(self, scores: dict[str, float]) -> int:
+        """Bulk-update ``customers.risk_score``."""
+        if not scores:
+            return 0
+        with unit_of_work(self._factory) as s:
+            s.execute(
+                update(CustomerRow),
+                [{"customer_id": c, "risk_score": round(v, 2)} for c, v in scores.items()],
+            )
+        return len(scores)

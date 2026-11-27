@@ -167,6 +167,21 @@ def cmd_create_user(s: Settings, a: argparse.Namespace) -> None:
     print(f"created {user.role} {user.username}")
 
 
+def cmd_score(s: Settings, _: argparse.Namespace) -> None:
+    from argus.application.usecases import score_customers
+    from argus.bootstrap import load_scorer, session_factory
+    from argus.database.platform_stores import SqlAuditSink, SqlLedgerStore
+
+    scorer = load_scorer(s)
+    if scorer is None:
+        sys.exit(f"no model in {s.model_dir}; run `make train`")
+    factory = session_factory(s)
+    scores = score_customers(
+        SqlLedgerStore(factory), scorer, SqlAuditSink(factory), s, f"cli:{getpass.getuser()}"
+    )
+    print(f"scored {len(scores)} customers with model {scorer.meta.version}")
+
+
 def cmd_worker(s: Settings, _: argparse.Namespace) -> None:
     from argus.worker import run_worker
 
@@ -205,6 +220,7 @@ def build_parser() -> argparse.ArgumentParser:
     u.add_argument("username")
     u.add_argument("--role", required=True, choices=["admin", "analyst", "manager", "auditor"])
     sub.add_parser("worker", help="consume the RabbitMQ investigation queue")
+    sub.add_parser("score", help="score every customer with the trained risk model")
     return p
 
 
@@ -219,6 +235,7 @@ HANDLERS = {
     "eval": cmd_eval,
     "create-user": cmd_create_user,
     "worker": cmd_worker,
+    "score": cmd_score,
 }
 
 
