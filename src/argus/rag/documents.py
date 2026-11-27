@@ -50,7 +50,9 @@ def load_documents(directory: Path) -> list[Page]:
 
 def chunk_id(doc: str, page: int, index: int) -> str:
     """Stable chunk id, so re-indexing a document yields the same citations."""
-    return "c" + hashlib.sha1(f"{doc}|{page}|{index}".encode()).hexdigest()[:8]
+    return (
+        "c" + hashlib.sha1(f"{doc}|{page}|{index}".encode(), usedforsecurity=False).hexdigest()[:8]
+    )
 
 
 def chunk_pages(

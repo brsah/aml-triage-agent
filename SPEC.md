@@ -201,5 +201,6 @@ ml/  eval/  tests/  terraform/  docker/  frontend/  docs/
 | 3 | T35–T36 (rewritten for JWT), T61–T68, T73 | full endpoint flow, RBAC matrix, four-eyes approvals, login hardening, audit coverage, input validation and security headers, config overrides, analytics, Prometheus metrics, SQL platform stores |
 | 4 | T69–T72 | RabbitMQ dispatch and delivery semantics, JSON logs with trace ids, rate limiters, recorded failures |
 | 5 | T74–T77 | label-free features, offline training + holdout metrics + runtime scoring, scores used by the agent, scores stored in PostgreSQL |
+| 6 | T78–T79 | real RabbitMQ round trip + dead-lettering, Redis rate limit shared across replicas |
 
 Later phases append rows here.

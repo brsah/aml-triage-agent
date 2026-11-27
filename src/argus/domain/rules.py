@@ -235,7 +235,7 @@ def _alert_id(account_id: str, hits: list[RuleHit]) -> str:
     """Stable id from account, rules, and flagged transactions."""
     key = account_id + "|" + ",".join(sorted(h.rule_id for h in hits))
     key += "|" + ",".join(sorted(t for h in hits for t in h.txn_ids))
-    return "AL-" + hashlib.sha1(key.encode()).hexdigest()[:10]
+    return "AL-" + hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest()[:10]
 
 
 def severity(n_rules: int, total_amount: float, s: Settings) -> Severity:

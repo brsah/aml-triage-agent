@@ -102,7 +102,10 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 pythonpath = ["src", "."]
 addopts = "-q"
-markers = ["db: needs PostgreSQL 16 + pgvector (ARGUS_TEST_DATABASE_URL)"]
+markers = [
+    "db: needs PostgreSQL 16 + pgvector (ARGUS_TEST_DATABASE_URL)",
+    "integration: needs RabbitMQ and Redis (ARGUS_TEST_RABBITMQ_URL, ARGUS_TEST_REDIS_URL)",
+]
 
 [tool.coverage.run]
 source = ["argus"]
