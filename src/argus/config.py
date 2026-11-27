@@ -10,8 +10,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEV_JWT_SECRET = "dev-only-insecure-jwt-secret-change-me-0000"
 
 
 class Settings(BaseSettings):
@@ -106,8 +108,47 @@ class Settings(BaseSettings):
     prompt_max_txns: int = 15
     prompt_chunk_words: int = 120
 
-    # API (replaced by JWT/RBAC in Phase 3)
-    api_key: str = "dev-key"
+    # Runtime environment. "production" refuses insecure defaults at startup.
+    environment: Literal["development", "test", "production"] = "development"
+
+    # Auth: OAuth2 password flow issuing short-lived JWT access tokens.
+    jwt_secret: SecretStr = SecretStr(DEV_JWT_SECRET)
+    jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
+    jwt_issuer: str = "argus-ai"
+    jwt_audience: str = "argus-api"
+    access_token_minutes: int = 30
+
+    # API hardening
+    cors_origins: list[str] = ["http://localhost:5173"]
+    rate_limit_per_minute: int = 120
+    login_rate_limit_per_minute: int = 5
+    redis_url: SecretStr | None = None  # shared rate-limit counters across API replicas
+    trust_forwarded_for: bool = False  # true only behind a trusted load balancer
+    max_request_bytes: int = 2_000_000
+    max_ingest_batch: int = 1_000
+    metrics_token: SecretStr | None = None  # if set, /metrics requires this bearer token
+
+    # Observability
+    log_level: str = "INFO"
+    json_logs: bool = True
+    otel_endpoint: str | None = None  # OTLP/HTTP collector base URL, e.g. http://otel:4318
+
+    # Investigation dispatch: "inline" (in-process background) or "rabbitmq" (worker queue)
+    dispatch_mode: Literal["inline", "rabbitmq"] = "inline"
+    rabbitmq_url: SecretStr = SecretStr("amqp://guest:guest@localhost:5672/")
+    investigation_queue: str = "argus.investigations"
+    worker_prefetch: int = 1
+
+    @model_validator(mode="after")
+    def _refuse_insecure_production(self) -> Settings:
+        """Production must not run with development secrets or a local database."""
+        if self.environment == "production":
+            secret = self.jwt_secret.get_secret_value()
+            if secret == DEV_JWT_SECRET or len(secret) < 32:
+                raise ValueError("ARGUS_JWT_SECRET must be a unique secret of >= 32 characters")
+            if "argus:argus@localhost" in self.database_url.get_secret_value():
+                raise ValueError("ARGUS_DATABASE_URL must point at the managed database")
+        return self
 
     @property
     def generated_dir(self) -> Path:

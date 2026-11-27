@@ -13,6 +13,7 @@ from typing import Any
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -24,6 +25,7 @@ from sqlalchemy import (
     String,
     Text,
     func,
+    true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -198,3 +200,29 @@ class AuditLogRow(Base):
     activity: Mapped[str] = mapped_column(String(64), index=True)
     timestamp: Mapped[datetime] = _now()
     details: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+
+
+class UserRow(Base):
+    """A platform user; passwords are stored only as Argon2id hashes."""
+
+    __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint("role IN ('admin', 'analyst', 'manager', 'auditor')", name="role_valid"),
+    )
+
+    username: Mapped[str] = mapped_column(String(100), primary_key=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(20))
+    is_active: Mapped[bool] = mapped_column(Boolean, server_default=true())
+    created_at: Mapped[datetime] = _now()
+
+
+class SystemConfigRow(Base):
+    """Runtime setting override (allow-listed keys only; every change is audited)."""
+
+    __tablename__ = "system_config"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSONB)
+    updated_by: Mapped[str] = mapped_column(String(200))
+    updated_at: Mapped[datetime] = _now()

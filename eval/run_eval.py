@@ -21,8 +21,9 @@ import pandas as pd
 from argus.agents.graph import TriageService
 from argus.agents.prompts import PROMPT_VERSION
 from argus.application.tools import Tools
-from argus.bootstrap import load_runtime
+from argus.bootstrap import build_service, session_factory
 from argus.config import Settings, get_settings
+from argus.database.platform_stores import SqlAlertStore
 from argus.domain.models import Alert, CustomerProfile, TriageResult
 from argus.domain.ports import LLMClient, TransactionSource, VectorStore
 from argus.infrastructure.synthetic import SUSPICIOUS_PATTERNS
@@ -428,8 +429,10 @@ def main() -> None:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     s = s.model_copy(update={"runs_dir": s.runs_dir / f"eval-{stamp}"})
     start = time.perf_counter()
-    rt = load_runtime(s)
-    store, index, alerts, llm = rt.tools.store, rt.tools.index, rt.alerts, rt.llm
+    factory = session_factory(s)
+    service, tools, close = build_service(s, factory)
+    store, index, llm = tools.store, tools.index, service.llm
+    alerts = [r.alert for r in SqlAlertStore(factory).list(limit=100_000)]
     labels = pd.read_parquet(s.generated_dir / "labels.parquet")  # eval-only
     if index is None:
         raise SystemExit("document index is empty; run `argus index`")
@@ -463,6 +466,7 @@ def main() -> None:
     )
     (EVAL_DIR / "results.json").write_text(json.dumps(res, indent=1, default=str))
     write_report(res, EVAL_DIR / "report.md")
+    close()
     print(f"wrote {EVAL_DIR / 'report.md'}")
 
 

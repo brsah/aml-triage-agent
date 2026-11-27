@@ -13,12 +13,18 @@ from argus.config import Settings
 
 def make_engine(settings: Settings) -> Engine:
     """Create a pooled engine; ``pool_pre_ping`` drops connections the server closed."""
-    return create_engine(
+    engine = create_engine(
         settings.database_url.get_secret_value(),
         pool_size=settings.db_pool_size,
         pool_pre_ping=True,
+        pool_recycle=1800,
         echo=settings.db_echo,
     )
+    if settings.otel_endpoint:
+        from argus.monitoring.tracing import instrument_sqlalchemy
+
+        instrument_sqlalchemy(engine)
+    return engine
 
 
 def make_session_factory(engine: Engine) -> sessionmaker[Session]:

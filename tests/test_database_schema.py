@@ -38,7 +38,7 @@ def _offline_sql() -> str:
 
 def test_t41_orm_compiles_to_postgres_ddl() -> None:
     """T41: all spec tables exist with pgvector(1024), an HNSW cosine index, and checks."""
-    assert set(Base.metadata.tables) == SPEC_TABLES
+    assert set(Base.metadata.tables) == SPEC_TABLES | {"users", "system_config"}
     dialect = postgresql.dialect()  # type: ignore[no-untyped-call]
     ddl = {
         name: str(CreateTable(t).compile(dialect=dialect))

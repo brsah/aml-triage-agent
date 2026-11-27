@@ -51,9 +51,14 @@ def build_server(tools: Tools) -> MCPServer:
 
 def main() -> None:
     """Serve the tools over stdio using data and index from settings."""
-    from argus.bootstrap import load_runtime
+    from argus.bootstrap import build_service, session_factory
 
-    build_server(load_runtime(get_settings()).tools).run("stdio")
+    s = get_settings()
+    _, tools, close = build_service(s, session_factory(s))
+    try:
+        build_server(tools).run("stdio")
+    finally:
+        close()
 
 
 if __name__ == "__main__":

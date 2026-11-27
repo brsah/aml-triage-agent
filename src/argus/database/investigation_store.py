@@ -107,6 +107,19 @@ class SqlInvestigationStore:
                 },
             )
 
+    def fail(self, investigation_id: str, error: str) -> None:
+        """Mark failed, reopen the alert, audit the error."""
+        with unit_of_work(self._factory) as s:
+            row = s.get_one(InvestigationRow, investigation_id)
+            row.status = "failed"
+            row.completed_at = func.now()
+            _set_alert_status(s, row.alert_id, "open")
+            AuditRepository(s).append(
+                "system:agent",
+                "investigation",
+                {"event": "failed", "investigation_id": investigation_id, "error": error[:500]},
+            )
+
     @staticmethod
     def _record(s: Session, row: InvestigationRow) -> InvestigationRecord:
         approvals = s.scalars(
@@ -138,6 +151,7 @@ class SqlInvestigationStore:
             investigation_id=row.investigation_id,
             alert_id=row.alert_id,
             status=row.status,
+            started_by=row.started_by,
             result=result,
             decisions=decisions,
             created_at=row.created_at,

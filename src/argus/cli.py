@@ -1,4 +1,5 @@
-"""Command line: argus db-upgrade | fetch-docs | generate | index | alerts | triage | ask | eval."""
+"""Command line: argus db-upgrade | create-user | fetch-docs | generate | index | alerts | triage
+| ask | worker | eval."""
 
 from __future__ import annotations
 
@@ -105,13 +106,13 @@ def _top_open_alert(s: Settings) -> str:
 
 
 def cmd_triage(s: Settings, a: argparse.Namespace) -> None:
-    from argus.bootstrap import load_runtime
+    from argus.bootstrap import build_service, session_factory
 
     user = f"cli:{getpass.getuser()}"
     alert_id = a.alert_id or _top_open_alert(s)
-    rt = load_runtime(s)
+    service, _, close = build_service(s, session_factory(s))
     try:
-        _show(rt.service.triage(alert_id, actor=user))
+        _show(service.triage(alert_id, actor=user))
         choices = {*ACTIONS, "skip"}
         action = a.decision
         while action not in choices:
@@ -120,10 +121,13 @@ def cmd_triage(s: Settings, a: argparse.Namespace) -> None:
             print("left pending; decide later via the API or dashboard")
             return
         note = a.note if a.note is not None else input("note: ")
-        d = rt.service.decide(alert_id, action, note, analyst=user)
+        reviewer = a.reviewer or input("reviewer username (four-eyes; not you): ").strip()
+        if not reviewer or reviewer == user:
+            sys.exit("a different reviewer must record the decision")
+        d = service.decide(alert_id, action, note, analyst=reviewer)
         print(f"decision saved: {d.action} ({d.status}, prompt {d.prompt_version})")
     finally:
-        rt.close()
+        close()
 
 
 def cmd_ask(s: Settings, a: argparse.Namespace) -> None:
@@ -140,6 +144,33 @@ def cmd_ask(s: Settings, a: argparse.Namespace) -> None:
     print(ans.answer)
     for c in ans.citations:
         print(f"  [{c}]")
+
+
+def cmd_create_user(s: Settings, a: argparse.Namespace) -> None:
+    import os
+
+    from argus.auth.security import hash_password
+    from argus.bootstrap import session_factory
+    from argus.database.platform_stores import SqlAuditSink, SqlUserStore
+
+    password = os.environ.get("ARGUS_NEW_USER_PASSWORD") or getpass.getpass("password: ")
+    factory = session_factory(s)
+    try:
+        user = SqlUserStore(factory).create(a.username, a.role, hash_password(password))
+    except ValueError as exc:
+        sys.exit(str(exc))
+    SqlAuditSink(factory).append(
+        f"cli:{getpass.getuser()}",
+        "configuration_change",
+        {"event": "user_created", "username": user.username, "role": user.role},
+    )
+    print(f"created {user.role} {user.username}")
+
+
+def cmd_worker(s: Settings, _: argparse.Namespace) -> None:
+    from argus.worker import run_worker
+
+    run_worker(s)
 
 
 def cmd_eval(_: Settings, __: argparse.Namespace) -> None:
@@ -166,9 +197,14 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--top", action="store_true", help="investigate the top open alert")
     t.add_argument("--decision", choices=[*ACTIONS, "skip"])
     t.add_argument("--note")
+    t.add_argument("--reviewer", help="username recording the decision (not the starter)")
     q = sub.add_parser("ask", help="cited Q&A over regulations and policies")
     q.add_argument("question")
     sub.add_parser("eval", help="run the real-LLM evaluation -> eval/report.md")
+    u = sub.add_parser("create-user", help="create a platform user (password from prompt/env)")
+    u.add_argument("username")
+    u.add_argument("--role", required=True, choices=["admin", "analyst", "manager", "auditor"])
+    sub.add_parser("worker", help="consume the RabbitMQ investigation queue")
     return p
 
 
@@ -181,6 +217,8 @@ HANDLERS = {
     "triage": cmd_triage,
     "ask": cmd_ask,
     "eval": cmd_eval,
+    "create-user": cmd_create_user,
+    "worker": cmd_worker,
 }
 
 

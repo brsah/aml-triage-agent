@@ -15,12 +15,16 @@ import pandas as pd
 from pydantic import BaseModel
 
 from argus.domain.models import (
+    Alert,
+    AlertRecord,
+    AuditEvent,
     Chunk,
     CustomerProfile,
     Decision,
     InvestigationRecord,
     RetrievalResult,
     TriageResult,
+    UserAccount,
 )
 
 Message = dict[str, str]
@@ -130,4 +134,100 @@ class InvestigationStore(Protocol):
 
     def latest_for_alert(self, alert_id: str) -> InvestigationRecord | None:
         """Most recent investigation of an alert, or None."""
+        ...
+
+    def fail(self, investigation_id: str, error: str) -> None:
+        """Mark a crashed investigation failed and reopen its alert."""
+        ...
+
+    def list(self, limit: int = 100, status: str | None = None) -> list[InvestigationRecord]:
+        """Newest first, optionally filtered by status."""
+        ...
+
+
+class AlertStore(Protocol):
+    """Rule-generated alerts and their status."""
+
+    def save_new(self, alerts: Sequence[Alert]) -> list[str]:
+        """Insert alerts not seen before; return their ids."""
+        ...
+
+    def get(self, alert_id: str) -> AlertRecord | None:
+        """One alert, or None."""
+        ...
+
+    def list(
+        self,
+        status: str | None = None,
+        severity: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[AlertRecord]:
+        """Alerts, highest priority first."""
+        ...
+
+
+class AuditSink(Protocol):
+    """Append-only audit trail."""
+
+    def append(self, actor: str, activity: str, details: dict[str, Any] | None = None) -> int:
+        """Record one event; returns its id."""
+        ...
+
+    def recent(
+        self, limit: int = 100, activity: str | None = None, actor: str | None = None
+    ) -> list[AuditEvent]:
+        """Newest events first."""
+        ...
+
+
+class UserStore(Protocol):
+    """Platform users."""
+
+    def get(self, username: str) -> UserAccount | None:
+        """User with password hash, or None."""
+        ...
+
+    def create(self, username: str, role: str, password_hash: str) -> UserAccount:
+        """Create a user; raises ValueError if the username exists."""
+        ...
+
+    def list(self) -> list[UserAccount]:
+        """All users (without password hashes)."""
+        ...
+
+
+class ConfigStore(Protocol):
+    """Runtime-adjustable settings overrides (rule thresholds)."""
+
+    def get_all(self) -> dict[str, Any]:
+        """Current overrides."""
+        ...
+
+    def set(self, key: str, value: Any, actor: str) -> None:
+        """Set one override."""
+        ...
+
+
+class LedgerStore(Protocol):
+    """Transaction/customer ingestion and the account view the rules run on."""
+
+    def ingest_transactions(self, ledger: pd.DataFrame) -> int:
+        """Insert ledger rows idempotently; returns rows inserted."""
+        ...
+
+    def ingest_customers(self, accounts: pd.DataFrame) -> int:
+        """Insert customers/accounts idempotently; returns accounts inserted."""
+        ...
+
+    def account_view(self) -> pd.DataFrame:
+        """Account view of all transactions touching internal accounts."""
+        ...
+
+
+class InvestigationDispatcher(Protocol):
+    """Hands an investigation to whoever runs it (in-process, or a queue worker)."""
+
+    def dispatch(self, investigation_id: str, alert_id: str, actor: str) -> None:
+        """Schedule the investigation; must not block on the LLM."""
         ...

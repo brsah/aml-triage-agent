@@ -189,3 +189,45 @@ def test_t60_postgres_checkpointer_resumes_in_another_process(
     finally:
         close_a()
         close_b()
+
+
+def test_t73_sql_platform_stores(db_factory: Any, settings: Settings) -> None:
+    """T73: users, config overrides, alert listing filters, and the audit sink work against
+    PostgreSQL exactly like their in-memory counterparts."""
+    from argus.application.usecases import generate_alerts_usecase
+    from argus.database.platform_stores import (
+        SqlAlertStore,
+        SqlAuditSink,
+        SqlConfigStore,
+        SqlLedgerStore,
+        SqlUserStore,
+    )
+
+    users = SqlUserStore(db_factory)
+    created = users.create("alice", "manager", "argon2-hash")
+    assert created.role == "manager" and users.get("alice").password_hash == "argon2-hash"  # type: ignore[union-attr]
+    with pytest.raises(ValueError):
+        users.create("alice", "admin", "x")
+    with pytest.raises(DBAPIError):  # CHECK constraint on role
+        users.create("bob", "superuser", "x")
+
+    config = SqlConfigStore(db_factory)
+    config.set("fanin_min_senders", 12, "admin")
+    config.set("fanin_min_senders", 14, "admin")
+    assert config.get_all() == {"fanin_min_senders": 14}
+
+    data = generate(n_accounts=120, days=40, seed=11)
+    ledger = SqlLedgerStore(db_factory)
+    ledger.ingest_customers(data.accounts)
+    from argus.domain.ledger import to_ledger
+
+    ledger.ingest_transactions(to_ledger(data.transactions))
+    alerts, audit = SqlAlertStore(db_factory), SqlAuditSink(db_factory)
+    new = generate_alerts_usecase(ledger, alerts, audit, settings, "analyst")
+    listed = alerts.list(limit=1000)
+    assert sorted(r.alert.alert_id for r in listed) == sorted(new)
+    high = alerts.list(severity="high", limit=1000)
+    assert all(r.alert.severity == "high" for r in high)
+    assert alerts.list(status="closed") == [] and alerts.get("nope") is None
+    events = audit.recent(limit=5, activity="alert_creation", actor="analyst")
+    assert events and events[0].details["alert_id"] in new

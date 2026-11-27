@@ -1,74 +1,41 @@
-"""Composition root: wires settings, PostgreSQL, pgvector, tools, LLM, checkpointer, and the
-investigation service for the API, worker, CLI, MCP server, and eval runner. The only module
-(with ``cli``/``api``/``worker``) that knows concrete infrastructure."""
+"""Composition root: wires settings, PostgreSQL, pgvector, tools, LLM, checkpointer, dispatcher,
+and rate limiter for the API, worker, CLI, MCP server, and eval runner. The only module (with
+``cli``/``api``/``worker``) that knows concrete infrastructure."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pandas as pd
+from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
 from argus.agents.graph import TriageService
+from argus.api.platform import Platform
+from argus.api.ratelimit import MemoryRateLimiter, RateLimiter, RedisRateLimiter
 from argus.application.tools import Tools
+from argus.application.usecases import InlineDispatcher, Investigator, generate_alerts_usecase
 from argus.config import Settings
 from argus.database.investigation_store import SqlInvestigationStore
-from argus.database.repositories import (
-    AlertRepository,
-    AuditRepository,
-    SqlTransactionSource,
-    ingest_customers,
-    ingest_transactions,
-    load_account_view,
+from argus.database.platform_stores import (
+    SqlAlertStore,
+    SqlAuditSink,
+    SqlConfigStore,
+    SqlLedgerStore,
+    SqlUserStore,
 )
-from argus.database.session import make_engine, make_session_factory, unit_of_work
+from argus.database.repositories import SqlTransactionSource
+from argus.database.session import make_engine, make_session_factory
 from argus.database.vector_store import PgVectorStore
 from argus.domain.ledger import to_ledger
 from argus.domain.models import Alert
-from argus.domain.ports import Embedder, InvestigationStore, LLMClient
-from argus.domain.rules import generate_alerts
+from argus.domain.ports import Embedder, InvestigationDispatcher, LLMClient
 from argus.infrastructure.llm import OllamaClient
 from argus.rag.documents import load_corpus
 
 SYSTEM_RULES = "system:rules"
-
-
-@dataclass
-class Runtime:
-    """Everything a front end (API, worker, CLI, MCP) needs."""
-
-    settings: Settings
-    tools: Tools
-    llm: LLMClient
-    alerts: list[Alert]
-    service: TriageService
-    session_factory: sessionmaker[Session] | None = None
-    closers: list[Callable[[], None]] = field(default_factory=list)
-
-    @classmethod
-    def create(
-        cls,
-        tools: Tools,
-        llm: LLMClient,
-        settings: Settings,
-        alerts: list[Alert],
-        store: InvestigationStore | None = None,
-        checkpointer: Any = None,
-        session_factory: sessionmaker[Session] | None = None,
-        alert_lookup: Callable[[str], Alert | None] | None = None,
-    ) -> Runtime:
-        """Assemble a runtime from already-built parts (tests pass only the first four)."""
-        service = TriageService(
-            tools, llm, settings, alerts, checkpointer, store=store, alert_lookup=alert_lookup
-        )
-        return cls(settings, tools, llm, alerts, service, session_factory)
-
-    def close(self) -> None:
-        """Release pools opened by ``load_runtime``."""
-        for close in self.closers:
-            close()
 
 
 def _secret(value: Any, name: str) -> str:
@@ -176,21 +143,17 @@ def ingest_frames(
     factory: sessionmaker[Session], transactions_view: pd.DataFrame, accounts: pd.DataFrame
 ) -> tuple[int, int]:
     """Persist customers/accounts and ledger transactions; returns (accounts, transactions)."""
-    with unit_of_work(factory) as session:
-        n_acc = ingest_customers(session, accounts)
-        n_tx = ingest_transactions(session, to_ledger(transactions_view))
-    return n_acc, n_tx
+    ledger = SqlLedgerStore(factory)
+    return ledger.ingest_customers(accounts), ledger.ingest_transactions(
+        to_ledger(transactions_view)
+    )
 
 
 def run_rules(s: Settings, factory: sessionmaker[Session], actor: str = SYSTEM_RULES) -> list[str]:
     """Run every rule over stored transactions, persist new alerts, audit each creation."""
-    with unit_of_work(factory) as session:
-        alerts = generate_alerts(load_account_view(session), s)
-        new_ids = AlertRepository(session).save_new(alerts)
-        audit = AuditRepository(session)
-        for alert_id in new_ids:
-            audit.append(actor, "alert_creation", {"alert_id": alert_id})
-    return new_ids
+    return generate_alerts_usecase(
+        SqlLedgerStore(factory), SqlAlertStore(factory), SqlAuditSink(factory), s, actor
+    )
 
 
 def index_documents(s: Settings, store: PgVectorStore) -> tuple[int, int]:
@@ -202,32 +165,86 @@ def index_documents(s: Settings, store: PgVectorStore) -> tuple[int, int]:
 
 def alert_lookup(factory: sessionmaker[Session]) -> Callable[[str], Alert | None]:
     """Read one alert from the database (alerts created after startup are found too)."""
+    alerts = SqlAlertStore(factory)
 
     def lookup(alert_id: str) -> Alert | None:
-        with factory() as session:
-            found = AlertRepository(session).get(alert_id)
-        return found[0] if found else None
+        rec = alerts.get(alert_id)
+        return rec.alert if rec else None
 
     return lookup
 
 
-def load_runtime(
-    s: Settings, llm: LLMClient | None = None, embedder: Embedder | None = None
-) -> Runtime:
-    """Runtime over PostgreSQL: SQL tools, pgvector, Postgres checkpointer and store."""
-    factory = session_factory(s)
+def rate_limiter(s: Settings) -> RateLimiter:
+    """Redis-backed when ``redis_url`` is set (multi-replica), else in-memory."""
+    if s.redis_url is not None:
+        return RedisRateLimiter.from_url(s.redis_url.get_secret_value())
+    return MemoryRateLimiter()
+
+
+def database_ready(factory: sessionmaker[Session]) -> Callable[[], bool]:
+    """Readiness probe: ``SELECT 1`` succeeds."""
+
+    def ready() -> bool:
+        with factory() as session:
+            return session.execute(text("SELECT 1")).scalar() == 1
+
+    return ready
+
+
+def build_service(
+    s: Settings,
+    factory: sessionmaker[Session],
+    llm: LLMClient | None = None,
+    embedder: Embedder | None = None,
+) -> tuple[TriageService, Tools, Callable[[], None]]:
+    """Investigation service over PostgreSQL (SQL tools, pgvector, Postgres checkpointer)."""
     store = PgVectorStore(factory, embedder or embedder_from_settings(s))
     tools = Tools(SqlTransactionSource(factory), store if store.count() else None, s)
     saver, close = postgres_checkpointer(s)
-    rt = Runtime.create(
+    service = TriageService(
         tools,
         llm or llm_from_settings(s),
         s,
         [],
+        saver,
         store=SqlInvestigationStore(factory),
-        checkpointer=saver,
-        session_factory=factory,
         alert_lookup=alert_lookup(factory),
     )
-    rt.closers.append(close)
-    return rt
+    return service, tools, close
+
+
+def load_platform(
+    s: Settings,
+    llm: LLMClient | None = None,
+    embedder: Embedder | None = None,
+    dispatch: str | None = None,
+) -> Platform:
+    """Production assembly: PostgreSQL stores, pgvector, checkpointer, dispatcher, limiter."""
+    factory = session_factory(s)
+    service, tools, close_saver = build_service(s, factory, llm, embedder)
+    closers = [close_saver]
+    mode = dispatch or s.dispatch_mode
+    dispatcher: InvestigationDispatcher
+    if mode == "rabbitmq":
+        from argus.infrastructure.queue import RabbitDispatcher
+
+        dispatcher = RabbitDispatcher(s.rabbitmq_url.get_secret_value(), s.investigation_queue)
+    else:
+        executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="investigation")
+        dispatcher = InlineDispatcher(Investigator(service), executor)
+        closers.append(lambda: executor.shutdown(wait=False, cancel_futures=True))
+    return Platform(
+        settings=s,
+        service=service,
+        tools=tools,
+        llm=service.llm,
+        alerts=SqlAlertStore(factory),
+        ledger=SqlLedgerStore(factory),
+        audit=SqlAuditSink(factory),
+        users=SqlUserStore(factory),
+        config=SqlConfigStore(factory),
+        dispatcher=dispatcher,
+        rate_limiter=rate_limiter(s),
+        ready=database_ready(factory),
+        closers=closers,
+    )

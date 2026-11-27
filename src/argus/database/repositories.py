@@ -161,7 +161,8 @@ class SqlTransactionSource:
         )
 
 
-def _alert_from_row(row: AlertRow) -> Alert:
+def alert_from_row(row: AlertRow) -> Alert:
+    """Domain alert from a database row."""
     return Alert(
         alert_id=row.alert_id,
         account_id=row.account_id,
@@ -206,12 +207,12 @@ class AlertRepository:
         stmt = select(AlertRow).order_by(AlertRow.priority.desc(), AlertRow.alert_id)
         if status is not None:
             stmt = stmt.where(AlertRow.status == status)
-        return [(_alert_from_row(r), r.status) for r in self._s.scalars(stmt.limit(limit))]
+        return [(alert_from_row(r), r.status) for r in self._s.scalars(stmt.limit(limit))]
 
     def get(self, alert_id: str) -> tuple[Alert, str] | None:
         """One alert with its status, or None."""
         row = self._s.get(AlertRow, alert_id)
-        return (_alert_from_row(row), row.status) if row else None
+        return (alert_from_row(row), row.status) if row else None
 
     def set_status(self, alert_id: str, status: str) -> None:
         """Update an alert's workflow status."""

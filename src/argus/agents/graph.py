@@ -55,6 +55,7 @@ from argus.domain.report import build_report
 from argus.domain.risk import assess_risk
 from argus.domain.verifier import parse_assessment, verify
 from argus.monitoring.run_metrics import RunMetrics, add_latency, append_jsonl
+from argus.monitoring.tracing import tracer
 
 RULE_QUERIES = {
     "structuring": "structuring multiple cash deposits below the currency transaction report "
@@ -129,7 +130,11 @@ def _timed(name: str, fn: Node) -> Node:
 
     def wrapper(state: InvestigationState) -> dict[str, Any]:
         start = time.perf_counter()
-        update = fn(state)
+        with tracer().start_as_current_span(
+            f"node.{name}",
+            attributes={"argus.investigation_id": state.get("investigation_id", "")},
+        ):
+            update = fn(state)
         ms = (time.perf_counter() - start) * 1000
         update["metrics"] = add_latency(update.get("metrics", state["metrics"]), name, ms)
         return update
@@ -479,12 +484,20 @@ class TriageService:
         return dict(snapshot.interrupts[0].value) if snapshot.interrupts else {}
 
     def triage(
-        self, alert_id: str, thread_id: str | None = None, actor: str = "system"
+        self,
+        alert_id: str,
+        thread_id: str | None = None,
+        actor: str = "system",
+        create: bool = True,
     ) -> TriageResult:
-        """Run the agent until the human-approval pause; record metrics; return the result."""
+        """Run the agent until the human-approval pause; record metrics; return the result.
+
+        ``create=False`` when the investigation record was already created (queued by the API).
+        """
         alert = self.get_alert(alert_id)
         thread = thread_id or new_investigation_id()
-        self.store.create(thread, alert_id, actor)
+        if create:
+            self.store.create(thread, alert_id, actor)
         metrics = RunMetrics(
             alert_id=alert_id, model=self.llm.model_name, prompt_version=PROMPT_VERSION
         )

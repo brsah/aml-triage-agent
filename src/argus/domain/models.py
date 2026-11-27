@@ -306,6 +306,7 @@ class InvestigationRecord(BaseModel):
     investigation_id: str
     alert_id: str
     status: str
+    started_by: str = "system"
     result: TriageResult | None = None
     decisions: list[Decision] = Field(default_factory=list)
     created_at: datetime
@@ -321,3 +322,31 @@ class AskResponse(BaseModel):
     unverified_citations: list[str] = Field(default_factory=list)
     no_answer: bool
     chunks: list[RetrievedChunk] = Field(default_factory=list)
+
+
+class AlertRecord(BaseModel):
+    """A stored alert with its workflow status."""
+
+    alert: Alert
+    status: str
+    created_at: datetime
+
+
+class UserAccount(BaseModel):
+    """A platform user (the password hash never leaves the auth layer)."""
+
+    username: str
+    role: str
+    is_active: bool = True
+    password_hash: str = Field(default="", repr=False, exclude=True)
+    created_at: datetime | None = None
+
+
+class AuditEvent(BaseModel):
+    """One immutable audit record."""
+
+    event_id: int
+    actor: str
+    activity: str
+    timestamp: datetime
+    details: dict[str, Any] = Field(default_factory=dict)

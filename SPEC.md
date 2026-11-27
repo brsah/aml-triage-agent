@@ -198,5 +198,7 @@ ml/  eval/  tests/  terraform/  docker/  frontend/  docs/
 |---|---|---|
 | 1 | T39–T48 | ledger ⇄ account view, severity, ORM/migrations, repositories, pgvector retrieval, recursive chunking, audit immutability, ingestion |
 | 2 | T49–T60 | geography/velocity/dormant rules, six planted typologies, unsupported-claim check, 12 independent nodes, four approval actions, deterministic risk, citation-safe report, OpenAI/Azure clients, persisted investigations, cross-process resume |
+| 3 | T35–T36 (rewritten for JWT), T61–T68, T73 | full endpoint flow, RBAC matrix, four-eyes approvals, login hardening, audit coverage, input validation and security headers, config overrides, analytics, Prometheus metrics, SQL platform stores |
+| 4 | T69–T72 | RabbitMQ dispatch and delivery semantics, JSON logs with trace ids, rate limiters, recorded failures |
 
 Later phases append rows here.
