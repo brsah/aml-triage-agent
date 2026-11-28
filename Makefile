@@ -8,8 +8,8 @@ setup:  ## Install Python 3.12 + pinned deps (uv.lock)
 	$(UV) sync --python 3.12
 
 lint:
-	$(RUN) ruff check src tests eval ml migrations
-	$(RUN) ruff format --check src tests eval ml migrations
+	$(RUN) ruff check src tests eval ml migrations loadtest
+	$(RUN) ruff format --check src tests eval ml migrations loadtest
 
 type:
 	$(RUN) mypy

@@ -31,7 +31,10 @@ def _login(environment, **_kwargs) -> None:  # type: ignore[no-untyped-def]
 
     resp = requests.post(
         f"{environment.host}/auth/token",
-        data={"username": os.environ["ARGUS_LOAD_USER"], "password": os.environ["ARGUS_LOAD_PASSWORD"]},
+        data={
+            "username": os.environ["ARGUS_LOAD_USER"],
+            "password": os.environ["ARGUS_LOAD_PASSWORD"],
+        },
         timeout=30,
     )
     resp.raise_for_status()
@@ -98,7 +101,9 @@ class Investigator(HttpUser):
 
     @task
     def start(self) -> None:
-        alerts = self.client.get("/alerts?status=open&limit=20", headers=_headers(), name="GET /alerts?status=open")
+        alerts = self.client.get(
+            "/alerts?status=open&limit=20", headers=_headers(), name="GET /alerts?status=open"
+        )
         if alerts.ok and alerts.json():
             alert_id = random.choice(alerts.json())["alert_id"]
             with self.client.post(

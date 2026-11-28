@@ -20,8 +20,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with: { enable-cache: true }
       - run: uv sync --frozen
-      - run: uv run ruff check src tests eval ml migrations
-      - run: uv run ruff format --check src tests eval ml migrations
+      - run: uv run ruff check src tests eval ml migrations loadtest
+      - run: uv run ruff format --check src tests eval ml migrations loadtest
       - run: uv run mypy
 
   unit:
