@@ -65,6 +65,12 @@ resource "random_password" "rabbitmq" {
 
 # --- PostgreSQL Flexible Server 16 (private, TLS-only, pgvector allow-listed) ---
 
+# Trivy reads the Single Server attribute names. Flexible Server enforces TLS 1.2 through
+# ssl_min_protocol_version and throttling through connection_throttle.enable (set below).
+#trivy:ignore:AZU-0026
+#trivy:ignore:AVD-AZU-0026
+#trivy:ignore:AZU-0021
+#trivy:ignore:AVD-AZU-0021
 resource "azurerm_postgresql_flexible_server" "main" {
   name                          = "psql-${local.prefix}"
   location                      = azurerm_resource_group.main.location
@@ -101,14 +107,20 @@ resource "azurerm_postgresql_flexible_server" "main" {
   }
 }
 
-resource "azurerm_postgresql_flexible_server_configuration" "settings" {
-  for_each = {
-    "azure.extensions"           = "VECTOR"
+locals {
+  # Security and logging parameters applied to the primary and to the replica.
+  postgres_hardening = {
     "require_secure_transport"   = "on"
     "ssl_min_protocol_version"   = "TLSv1.2"
     "log_min_duration_statement" = "1000"
     "log_connections"            = "on"
+    "log_checkpoints"            = "on"
+    "connection_throttle.enable" = "on"
   }
+}
+
+resource "azurerm_postgresql_flexible_server_configuration" "settings" {
+  for_each  = merge({ "azure.extensions" = "VECTOR" }, local.postgres_hardening)
   name      = each.key
   server_id = azurerm_postgresql_flexible_server.main.id
   value     = each.value
@@ -122,6 +134,12 @@ resource "azurerm_postgresql_flexible_server_database" "argus" {
 }
 
 # Read replica for reporting/analytics (SPEC Section 16).
+# Trivy reads the Single Server attribute names. Flexible Server enforces TLS 1.2 through
+# ssl_min_protocol_version and throttling through connection_throttle.enable (set below).
+#trivy:ignore:AZU-0026
+#trivy:ignore:AVD-AZU-0026
+#trivy:ignore:AZU-0021
+#trivy:ignore:AVD-AZU-0021
 resource "azurerm_postgresql_flexible_server" "replica" {
   count                         = local.prod ? 1 : 0
   name                          = "psql-${local.prefix}-replica"
@@ -137,6 +155,13 @@ resource "azurerm_postgresql_flexible_server" "replica" {
   public_network_access_enabled = false
   zone                          = "3"
   tags                          = local.tags
+}
+
+resource "azurerm_postgresql_flexible_server_configuration" "replica" {
+  for_each  = local.prod ? local.postgres_hardening : {}
+  name      = each.key
+  server_id = azurerm_postgresql_flexible_server.replica[0].id
+  value     = each.value
 }
 
 # --- Azure Cache for Redis (TLS 1.2+, no public access) ---
@@ -174,13 +199,58 @@ resource "azurerm_private_endpoint" "redis" {
 }
 
 # --- Storage: documents/artifacts (+ the RabbitMQ volume when self-hosted) ---
+# Encrypted with a customer-managed Key Vault key (auto-rotated) on top of infrastructure
+# encryption; blob and file access is logged to Log Analytics.
 
+resource "azurerm_user_assigned_identity" "storage" {
+  name                = "id-${local.prefix}-storage"
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
+  tags                = local.tags
+}
+
+resource "azurerm_role_assignment" "kv_deployer_crypto" {
+  scope                = azurerm_key_vault.main.id
+  role_definition_name = "Key Vault Crypto Officer"
+  principal_id         = data.azurerm_client_config.current.object_id
+}
+
+resource "azurerm_role_assignment" "kv_storage" {
+  scope                = azurerm_key_vault.main.id
+  role_definition_name = "Key Vault Crypto Service Encryption User"
+  principal_id         = azurerm_user_assigned_identity.storage.principal_id
+}
+
+resource "azurerm_key_vault_key" "storage" {
+  name            = "storage-cmk"
+  key_vault_id    = azurerm_key_vault.main.id
+  key_type        = "RSA-HSM"
+  key_size        = 3072
+  key_opts        = ["wrapKey", "unwrapKey"]
+  expiration_date = timeadd("2026-01-01T00:00:00Z", "17520h")
+  rotation_policy {
+    automatic {
+      time_before_expiry = "P30D"
+    }
+    expire_after         = "P2Y"
+    notify_before_expiry = "P60D"
+  }
+  depends_on = [azurerm_role_assignment.kv_deployer_crypto]
+  lifecycle {
+    ignore_changes = [expiration_date]
+  }
+}
+
+# Trivy's storage-logging check reads the classic queue logging setting; this account has no
+# queues and logs blob and file access through diagnostic settings (below).
+#trivy:ignore:AZU-0057
+#trivy:ignore:AVD-AZU-0057
 resource "azurerm_storage_account" "main" {
   name                              = "st${substr(local.compact, 0, 20)}"
   location                          = azurerm_resource_group.main.location
   resource_group_name               = azurerm_resource_group.main.name
   account_tier                      = "Standard"
-  account_replication_type          = local.prod ? "ZRS" : "LRS"
+  account_replication_type          = local.prod ? "GZRS" : "LRS"
   min_tls_version                   = "TLS1_2"
   https_traffic_only_enabled        = true
   allow_nested_items_to_be_public   = false
@@ -197,7 +267,26 @@ resource "azurerm_storage_account" "main" {
     bypass                     = ["AzureServices"]
     virtual_network_subnet_ids = [azurerm_subnet.apps.id]
   }
-  tags = local.tags
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.storage.id]
+  }
+  customer_managed_key {
+    key_vault_key_id          = azurerm_key_vault_key.storage.versionless_id
+    user_assigned_identity_id = azurerm_user_assigned_identity.storage.id
+  }
+  tags       = local.tags
+  depends_on = [azurerm_role_assignment.kv_storage]
+}
+
+resource "azurerm_monitor_diagnostic_setting" "storage" {
+  for_each                   = toset(["blobServices", "fileServices"])
+  name                       = "diag-${each.key}"
+  target_resource_id         = "${azurerm_storage_account.main.id}/${each.key}/default"
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.main.id
+  enabled_log {
+    category_group = "audit"
+  }
 }
 
 resource "azurerm_storage_container" "artifacts" {

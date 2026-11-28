@@ -1,6 +1,17 @@
+# Log bucket: ALB access logs and S3 server access logs of the artifacts bucket. It does not log
+# its own access (that would log the logging); versioned so delivered logs cannot be overwritten.
+#trivy:ignore:AWS-0089
+#trivy:ignore:AVD-AWS-0089
 resource "aws_s3_bucket" "alb_logs" {
   bucket_prefix = "${local.prefix}-alb-logs-"
   force_destroy = var.environment != "prod"
+}
+
+resource "aws_s3_bucket_versioning" "alb_logs" {
+  bucket = aws_s3_bucket.alb_logs.id
+  versioning_configuration {
+    status = "Enabled"
+  }
 }
 
 # ALB access-log delivery supports SSE-S3 only, so a customer-managed KMS key is not possible here.
@@ -35,6 +46,17 @@ resource "aws_s3_bucket_policy" "alb_logs" {
         Principal = { AWS = data.aws_elb_service_account.main.arn }
         Action    = "s3:PutObject"
         Resource  = "${aws_s3_bucket.alb_logs.arn}/*"
+      },
+      {
+        Sid       = "S3ServerAccessLogs"
+        Effect    = "Allow"
+        Principal = { Service = "logging.s3.amazonaws.com" }
+        Action    = "s3:PutObject"
+        Resource  = "${aws_s3_bucket.alb_logs.arn}/s3-access/*"
+        Condition = {
+          StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
+          ArnLike      = { "aws:SourceArn" = aws_s3_bucket.artifacts.arn }
+        }
       },
       {
         Sid       = "DenyInsecureTransport"

@@ -24,7 +24,7 @@
   `ARGUS_RABBITMQ_URL` to an `amqps://` endpoint if your policy requires TLS on the cluster
   network. To verify server certificates, add the cloud provider's CA bundle to the image and
   switch to `sslmode=verify-full`.
-- **At rest**: customer-managed KMS keys (AWS), Key Vault / platform encryption (Azure), Vault
+- **At rest**: customer-managed KMS keys (AWS), customer-managed Key Vault HSM keys for storage plus platform encryption elsewhere (Azure), Vault
   HSM keys (OCI) for databases, caches, buckets, secrets, logs, and volumes.
 
 ## Secrets

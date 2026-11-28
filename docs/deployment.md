@@ -39,6 +39,7 @@ The hosted LLM key is created out of band in Secrets Manager and passed as
 | Compute | Container Apps: `api` (HTTP scaling), `worker` (KEDA RabbitMQ scaler), `web`; migration Container Apps Job |
 | Database | PostgreSQL Flexible Server 16, private VNet integration, pgvector allow-listed, TLS, zone-redundant HA, geo backups, replica |
 | Secrets | Key Vault (RBAC, purge protection, private endpoint), read by a user-assigned identity |
+| Storage | StorageV2, GZRS in prod, customer-managed Key Vault key (auto-rotated) + infrastructure encryption, audit logs to Log Analytics |
 | Cache | Azure Cache for Redis (TLS 1.2, private endpoint) |
 | Registry | ACR Premium, pulled with managed identity (admin user disabled) |
 | Queue | **Managed RabbitMQ via `external_rabbitmq_url`** (e.g. CloudAMQP). Azure has no first-party RabbitMQ; without the URL a single-replica RabbitMQ Container App is deployed, which is suitable for dev/staging only |

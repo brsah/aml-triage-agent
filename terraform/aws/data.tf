@@ -67,6 +67,7 @@ resource "aws_db_instance" "replica" {
   publicly_accessible             = false
   performance_insights_enabled    = true
   performance_insights_kms_key_id = aws_kms_key.main.arn
+  deletion_protection             = var.environment == "prod"
   skip_final_snapshot             = true
   auto_minor_version_upgrade      = true
 }
@@ -112,6 +113,9 @@ resource "aws_elasticache_replication_group" "redis" {
 
 # --- Amazon MQ for RabbitMQ: investigation queue ---
 
+# Audit logs exist only for the ActiveMQ engine; RabbitMQ exports general logs (enabled below).
+#trivy:ignore:AWS-0070
+#trivy:ignore:AVD-AWS-0070
 resource "aws_mq_broker" "rabbitmq" {
   broker_name                = "${local.prefix}-mq"
   engine_type                = "RabbitMQ"
@@ -140,6 +144,12 @@ resource "aws_mq_broker" "rabbitmq" {
 
 resource "aws_s3_bucket" "artifacts" {
   bucket_prefix = "${local.prefix}-artifacts-"
+}
+
+resource "aws_s3_bucket_logging" "artifacts" {
+  bucket        = aws_s3_bucket.artifacts.id
+  target_bucket = aws_s3_bucket.alb_logs.id
+  target_prefix = "s3-access/artifacts/"
 }
 
 resource "aws_s3_bucket_versioning" "artifacts" {
