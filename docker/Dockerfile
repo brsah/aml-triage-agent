@@ -32,6 +32,10 @@ ENV PATH="/app/.venv/bin:$PATH" \
     ARGUS_DATA_DIR=/app/data \
     ARGUS_RUNS_DIR=/tmp/argus-runs \
     ARGUS_MODEL_DIR=/app/models
+# Apply Debian security fixes released after the base tag was built.
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system --gid 10001 argus \
  && useradd --system --uid 10001 --gid argus --home-dir /app --shell /usr/sbin/nologin argus
 WORKDIR /app
