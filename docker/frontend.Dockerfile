@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # Argus dashboard: static build served by unprivileged nginx (port 8080, non-root).
-FROM node:22-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
