@@ -7,6 +7,16 @@ output "ecs_cluster" {
   value = aws_ecs_cluster.main.name
 }
 
+output "bootstrap_task_definition" {
+  description = "First-run setup task (documents, index, first admin); deploy.yml runs it on request"
+  value       = aws_ecs_task_definition.backend["bootstrap"].arn
+}
+
+output "admin_password_secret_arn" {
+  description = "Secrets Manager secret with the first admin's password (username: admin)"
+  value       = aws_secretsmanager_secret.app["admin-password"].arn
+}
+
 output "migrate_task_definition" {
   description = "Run once per deploy before updating services (see .github/workflows/deploy.yml)"
   value       = aws_ecs_task_definition.backend["migrate"].arn

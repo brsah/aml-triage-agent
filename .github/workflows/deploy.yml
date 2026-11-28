@@ -19,6 +19,10 @@ on:
         description: Git SHA of the images to deploy (default = this commit)
         type: string
         required: false
+      bootstrap:
+        description: "AWS: after migrating, run first-run setup (fetch + index documents, create the first admin). Safe to repeat."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -50,6 +54,7 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
+          role-duration-seconds: 14400 # first apply creates RDS, MQ and ElastiCache
       - id: ecr
         uses: aws-actions/amazon-ecr-login@v2
       - name: Mirror images GHCR -> ECR (by digest-stable SHA tag)
@@ -77,17 +82,13 @@ jobs:
       - name: Apply infrastructure + new migrate task definition only
         run: terraform apply -input=false -auto-approve -target='aws_ecs_task_definition.backend["migrate"]'
       - name: Run database migrations (must succeed before rollout)
+        run: bash ../../deploy/aws-run-task.sh "$(terraform output -raw migrate_task_definition)"
+      - name: First-run setup (documents, pgvector index, first admin)
+        if: inputs.bootstrap
         run: |
-          CLUSTER=$(terraform output -raw ecs_cluster)
-          TASK_DEF=$(terraform output -raw migrate_task_definition)
-          SUBNETS=$(terraform output -json private_subnets | jq -r 'join(",")')
-          SG=$(terraform output -raw task_security_group)
-          ARN=$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$TASK_DEF" --launch-type FARGATE \
-            --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG],assignPublicIp=DISABLED}" \
-            --query 'tasks[0].taskArn' --output text)
-          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$ARN"
-          CODE=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$ARN" --query 'tasks[0].containers[0].exitCode' --output text)
-          test "$CODE" = "0" || { echo "migration failed with exit code $CODE"; exit 1; }
+          terraform apply -input=false -auto-approve -target='aws_ecs_task_definition.backend["bootstrap"]'
+          bash ../../deploy/aws-run-task.sh "$(terraform output -raw bootstrap_task_definition)"
+          echo "First admin: user 'admin', password in Secrets Manager: $(terraform output -raw admin_password_secret_arn)" >> "$GITHUB_STEP_SUMMARY"
       - name: Roll out (ECS circuit breaker rolls back on failed health checks)
         run: terraform apply -input=false -auto-approve
       - name: Wait for services to stabilise

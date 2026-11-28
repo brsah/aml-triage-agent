@@ -12,7 +12,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from argus.config import Settings
 from argus.domain.models import APPROVAL_STATUS, Decision
-from argus.domain.ports import AlertStore, AuditSink, ConfigStore, LedgerStore
+from argus.domain.ports import AlertStore, AuditSink, ConfigStore, LedgerStore, UserStore
 from argus.domain.rules import generate_alerts
 from argus.monitoring import prometheus as prom
 
@@ -190,3 +190,21 @@ def score_customers(
         {"model_version": scorer.meta.version, "customers_scored": updated},
     )
     return scores
+
+
+def ensure_admin(
+    users: UserStore, audit: AuditSink, username: str, password_hash: str, actor: str
+) -> bool:
+    """Create the first admin only while the platform has no users; returns True if created.
+
+    Safe to run on every deployment: once any user exists it changes nothing.
+    """
+    if users.list():
+        return False
+    users.create(username, "admin", password_hash)
+    audit.append(
+        actor,
+        "configuration_change",
+        {"event": "user_created", "username": username, "role": "admin", "via": "bootstrap"},
+    )
+    return True

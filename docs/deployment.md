@@ -22,15 +22,52 @@ to a real cloud account; plan carefully in a sandbox subscription/account first.
 | Network | 3-AZ VPC, NAT per AZ in prod, VPC endpoints, flow logs |
 | Scaling | API on CPU; workers on RabbitMQ ready messages per running worker |
 
+### First deployment
+
+1. **Bootstrap the account once** (administrator credentials, from your machine). This creates
+   the Terraform state bucket and lock table, the ECR repositories, the GitHub OIDC provider,
+   and the deploy role (session up to 4 hours, trusted only for this repository's `staging`
+   and `prod` environments). Its state is local: keep `terraform.tfstate` safe.
+
+    ```bash
+    cd terraform/aws-bootstrap
+    cp terraform.tfvars.example terraform.tfvars   # set github_repository
+    terraform init && terraform apply
+    terraform output github_environment_variables
+    ```
+
+    The deploy role gets `AdministratorAccess` by default (`deploy_policy_arns`); replace it
+    with a scoped policy once the stack is stable.
+
+2. **Certificate**: request one ACM certificate (same region) for the dashboard and API
+   hostnames, validated through DNS.
+3. **LLM key**: store the OpenAI (or Azure OpenAI) key in Secrets Manager. Fargate has no
+   GPUs, so Ollama is not used on AWS.
+4. **GitHub environments** `staging` and `prod` (required reviewers on `prod`) with the
+   variables from step 1 plus `APP_DOMAIN`, `API_DOMAIN`, `CERTIFICATE_ARN`, and
+   `LLM_API_KEY_SECRET_ARN`.
+5. **Run `deploy`** (Actions, `cloud = aws`) with **bootstrap** ticked. After the migrations
+   it runs the one-off `argus bootstrap` task: it downloads the FinCEN documents (to `/tmp`,
+   since the root filesystem is read-only), indexes them with the internal policies into
+   pgvector, and creates the user `admin` with a generated password stored in Secrets
+   Manager (secret `argus-<env>/admin-password`; the run summary links it). The task is
+   idempotent: re-running it re-indexes and never creates a second admin.
+6. **DNS**: point both hostnames at the load balancer (`terraform output alb_dns_name`).
+7. Sign in as `admin`, create the analysts and managers under **Settings -> Users**, then
+   change or retire the bootstrap admin.
+
+Later deployments run `deploy` without **bootstrap**. Release images contain the BGE embedding
+model (CI builds them with `PRELOAD_EMBEDDINGS=true`) and every deployed container sets
+`HF_HUB_OFFLINE=1`, so nothing is downloaded at runtime.
+
+To work with the stack by hand (plans, outputs), use the backend created in step 1:
+
 ```bash
 cd terraform/aws
 cp backend.hcl.example backend.hcl && cp terraform.tfvars.example terraform.tfvars   # edit both
 terraform init -backend-config=backend.hcl
-terraform plan -out tfplan && terraform apply tfplan
+terraform plan -out tfplan
 ```
-
-The hosted LLM key is created out of band in Secrets Manager and passed as
-`llm_api_key_secret_arn` (Fargate has no GPUs, so Ollama is not used on AWS).
 
 ## Azure (`terraform/azure`)
 
