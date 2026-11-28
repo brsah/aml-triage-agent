@@ -132,7 +132,7 @@ resource "oci_psql_db_system" "main" {
   credentials {
     username = "argus"
     password_details {
-      password_type = "PLAIN_TEXT"
+      password_type = "PLAIN_TEXT" # gitleaks:allow (enum name; value is random_password.db)
       password      = random_password.db.result
     }
   }
