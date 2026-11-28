@@ -6,10 +6,11 @@ from __future__ import annotations
 from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any
 
 import pandas as pd
-from sqlalchemy import CursorResult, func, or_, select, update
+from sqlalchemy import func, or_, select, update
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -38,12 +39,17 @@ def _records(df: pd.DataFrame) -> list[dict[str, Any]]:
 
 
 def _insert_ignore(session: Session, model: type[Any], rows: list[dict[str, Any]]) -> int:
-    """Batched ``INSERT ... ON CONFLICT DO NOTHING``; returns rows actually inserted."""
+    """Batched ``INSERT ... ON CONFLICT DO NOTHING``; returns rows actually inserted.
+
+    Counts ``RETURNING`` rows rather than ``rowcount``, which drivers may report as -1.
+    """
+    pk = sa_inspect(model).primary_key[0]
     inserted = 0
     for start in range(0, len(rows), BATCH):
-        stmt = insert(model).values(rows[start : start + BATCH]).on_conflict_do_nothing()
-        result = cast(CursorResult[Any], session.execute(stmt))
-        inserted += result.rowcount or 0
+        stmt = (
+            insert(model).values(rows[start : start + BATCH]).on_conflict_do_nothing().returning(pk)
+        )
+        inserted += len(session.execute(stmt).all())
     return inserted
 
 

@@ -31,6 +31,8 @@ from argus.database.repositories import (
 from argus.database.session import unit_of_work
 from argus.domain.models import Alert, AlertRecord, AuditEvent, UserAccount
 
+UNIQUE_VIOLATION = "23505"  # PostgreSQL SQLSTATE; other integrity errors (CHECK, FK) propagate
+
 
 class SqlAlertStore:
     """alerts table."""
@@ -138,6 +140,8 @@ class SqlUserStore:
                 s.refresh(row)
                 return self._user(row)
         except IntegrityError as exc:
+            if getattr(exc.orig, "sqlstate", None) != UNIQUE_VIOLATION:
+                raise
             raise ValueError(f"user {username!r} exists") from exc
 
     def list(self) -> list[UserAccount]:
