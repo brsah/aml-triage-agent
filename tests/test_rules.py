@@ -6,9 +6,9 @@ from datetime import datetime, timedelta
 
 import pandas as pd
 
-from aml_agent.config import Settings
-from aml_agent.data import generate
-from aml_agent.rules import fan_in, generate_alerts, rapid_pass_through, structuring
+from argus.config import Settings
+from argus.domain.rules import fan_in, generate_alerts, rapid_pass_through, structuring
+from argus.infrastructure.synthetic import generate
 
 T0 = datetime(2026, 1, 1, 9, 0)
 Row = tuple[str, float, str, float, str, str]  # account, hours offset, direction, amount, ch, cp

@@ -1,0 +1,43 @@
+groups:
+  - name: argus
+    rules:
+      - alert: ArgusApiHighErrorRate
+        expr: |
+          sum(rate(api_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(api_requests_total[5m])), 1) > 0.02
+        for: 10m
+        labels: { severity: page }
+        annotations:
+          summary: "More than 2% of API requests fail with 5xx"
+      - alert: ArgusInvestigationsFailing
+        expr: increase(investigation_failures_total[30m]) > 3
+        labels: { severity: page }
+        annotations:
+          summary: "Investigations are crashing (see worker logs / traces)"
+      - alert: ArgusInvestigationsSlow
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(investigation_latency_seconds_bucket[15m]))) > 180
+        for: 15m
+        labels: { severity: ticket }
+        annotations:
+          summary: "p95 investigation latency above 3 minutes"
+      - alert: ArgusUnverifiedRateHigh
+        expr: |
+          sum(rate(investigation_latency_seconds_count{status="unverified"}[1h]))
+            / clamp_min(sum(rate(investigation_latency_seconds_count[1h])), 1e-9) > 0.3
+        for: 1h
+        labels: { severity: ticket }
+        annotations:
+          summary: "Over 30% of investigations end unverified (model or prompt regression?)"
+      - alert: ArgusApprovalBacklog
+        expr: |
+          histogram_quantile(0.9, sum by (le) (rate(approval_time_seconds_bucket[6h]))) > 86400
+        for: 1h
+        labels: { severity: ticket }
+        annotations:
+          summary: "90th percentile time-to-decision above 24 hours"
+      - alert: ArgusLoginFailures
+        expr: increase(logins_total{outcome="failure"}[10m]) > 50
+        labels: { severity: security }
+        annotations:
+          summary: "Burst of failed logins (possible credential stuffing)"

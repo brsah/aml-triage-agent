@@ -10,8 +10,8 @@ from typing import Any
 
 import pytest
 
-from aml_agent.models import Assessment, Evidence, RetrievedChunk
-from aml_agent.verifier import extract_amounts, verify
+from argus.domain.models import Assessment, Evidence, RetrievedChunk
+from argus.domain.verifier import extract_amounts, verify
 
 A = dict[str, Any]
 
@@ -178,3 +178,18 @@ def test_extract_amounts_ignores_ids_dates_percents_and_counts() -> None:
         "see [fincen_ctr:1:c0003]."
     )
     assert sorted(extract_amounts(text)) == [9_500.5, 12_000, 47_500, 1_200_000]
+
+
+def test_t53_unsupported_claims_fail(
+    valid_assessment: dict[str, Any], evidence: Evidence, chunks: list[RetrievedChunk]
+) -> None:
+    """T53: a reason with neither txn_ids nor citations, or a medium/high risk without
+    reasons, fails claim_unsupported; a low risk with no reasons passes."""
+    bare = dict(valid_assessment, risk_level="medium")
+    bare["reasons"] = [{"claim": "Looks odd.", "txn_ids": [], "citations": []}]
+    res = verify(bare, evidence, chunks)
+    assert [f.code for f in res.failures] == ["claim_unsupported"]
+    empty = dict(valid_assessment, risk_level="medium", reasons=[])
+    assert [f.code for f in verify(empty, evidence, chunks).failures] == ["claim_unsupported"]
+    low = dict(valid_assessment, risk_level="low", reasons=[], recommendation="close")
+    assert verify(low, evidence, chunks).passed

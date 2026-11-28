@@ -1,0 +1,34 @@
+site_name: Argus AI
+site_description: Agentic financial crime investigation platform
+docs_dir: docs
+site_dir: site
+theme:
+  name: material
+  features: [navigation.sections, content.code.copy]
+  palette:
+    - scheme: default
+      toggle: { icon: material/brightness-7, name: Dark mode }
+    - scheme: slate
+      toggle: { icon: material/brightness-4, name: Light mode }
+markdown_extensions:
+  - admonition
+  - tables
+  - toc: { permalink: true }
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+nav:
+  - Overview: index.md
+  - Getting started: getting-started.md
+  - Architecture: architecture.md
+  - Investigation agent: agent.md
+  - Risk model: ml.md
+  - API and RBAC: api.md
+  - Security: security.md
+  - Deployment: deployment.md
+  - Operations: operations.md
+  - Testing and evaluation: testing.md
+  - Configuration: configuration.md
+  - v1 specification (archived): legacy-spec.md

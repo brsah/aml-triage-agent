@@ -1,0 +1,179 @@
+# Local / single-host stack for Argus AI.
+#   docker compose up -d --build        # everything
+#   docker compose up -d postgres rabbitmq redis   # just the backing services for dev
+# Secrets below are for local use only; production values come from the cloud secrets
+# manager (see terraform/). Never reuse them.
+name: argus
+
+x-backend-env: &backend-env
+  ARGUS_ENVIRONMENT: development
+  ARGUS_DATABASE_URL: postgresql+psycopg://argus:${POSTGRES_PASSWORD:-argus}@postgres:5432/argus
+  ARGUS_RABBITMQ_URL: amqp://argus:${RABBITMQ_PASSWORD:-argus}@rabbitmq:5672/
+  ARGUS_REDIS_URL: redis://redis:6379/0
+  ARGUS_DISPATCH_MODE: rabbitmq
+  ARGUS_OLLAMA_URL: http://ollama:11434
+  ARGUS_LLM_TIMEOUT_S: "120"
+  ARGUS_OTEL_ENDPOINT: http://otel-collector:4318
+  ARGUS_JWT_SECRET: ${ARGUS_JWT_SECRET:-local-dev-jwt-secret-change-me-please-000000}
+  ARGUS_CORS_ORIGINS: '["http://localhost:8080","http://localhost:5173"]'
+  ARGUS_TRUST_FORWARDED_FOR: "true"
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: docker/Dockerfile
+  image: ${REGISTRY:-ghcr.io/argus-ai}/argus-backend:${TAG:-local}
+  environment: *backend-env
+  volumes:
+    - ./data/regulations:/app/data/regulations:ro
+    - hf-cache:/app/.cache/huggingface
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: argus
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-argus}
+      POSTGRES_DB: argus
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U argus -d argus"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: argus
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-argus}
+    ports: ["5672:5672", "15672:15672"]
+    volumes:
+      - rabbitmq:/var/lib/rabbitmq
+      - ./docker/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    command: ["argus", "db-upgrade"]
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *backend
+    ports: ["8000:8000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  worker:
+    <<: *backend
+    command: ["argus", "worker"]
+    deploy:
+      replicas: 2
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9100/metrics', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+
+  ollama:
+    image: ollama/ollama:latest
+    ports: ["11434:11434"]
+    volumes: [ollama:/root/.ollama]
+    restart: unless-stopped
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.115.0
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes: ["./docker/otel/config.yaml:/etc/otel/config.yaml:ro"]
+    ports: ["4318:4318"]
+    depends_on: [jaeger]
+    restart: unless-stopped
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.64.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports: ["16686:16686"]
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.0.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./docker/prometheus:/etc/prometheus:ro
+      - prometheus:/prometheus
+    ports: ["9090:9090"]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.1
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-argus-local-only}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./docker/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: frontend
+      dockerfile: ../docker/frontend.Dockerfile
+      args:
+        VITE_API_URL: http://localhost:8000
+    image: ${REGISTRY:-ghcr.io/argus-ai}/argus-frontend:${TAG:-local}
+    ports: ["8080:8080"]
+    depends_on: [api]
+    read_only: true
+    tmpfs: [/tmp, /etc/nginx/conf.d, /var/cache/nginx]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  rabbitmq:
+  ollama:
+  prometheus:
+  grafana:
+  hf-cache:

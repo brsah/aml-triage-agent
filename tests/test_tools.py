@@ -5,18 +5,22 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from aml_agent.config import Settings
-from aml_agent.rag import RagIndex
-from aml_agent.tools import DataStore, ToolError, Tools
+from argus.application.tools import ToolError, Tools
+from argus.config import Settings
+from argus.infrastructure.memory_store import InMemoryTransactionSource
+from argus.rag.memory_store import InMemoryVectorStore
 
 
 def test_t17_get_transactions_excludes_labels(
-    tx_df: pd.DataFrame, accounts_df: pd.DataFrame, reg_index: RagIndex, settings: Settings
+    tx_df: pd.DataFrame,
+    accounts_df: pd.DataFrame,
+    reg_index: InMemoryVectorStore,
+    settings: Settings,
 ) -> None:
     """T17: even if a label column leaks into the frame, tool output never contains it;
     memos come back wrapped as untrusted."""
     leaky = tx_df.assign(pattern="structuring", is_suspicious=True)
-    tools = Tools(DataStore(leaky, accounts_df), reg_index, settings)
+    tools = Tools(InMemoryTransactionSource(leaky, accounts_df), reg_index, settings)
     rows = tools.get_transactions("A1", days=90, limit=50)
     assert rows
     for r in rows:

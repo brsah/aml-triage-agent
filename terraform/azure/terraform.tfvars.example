@@ -1,0 +1,11 @@
+location                = "eastus2"
+environment             = "prod"
+app_hostname            = "argus.example-bank.com"
+backend_image           = "acrargusprod.azurecr.io/argus-backend:<git-sha>"
+frontend_image          = "acrargusprod.azurecr.io/argus-frontend:<git-sha>"
+llm_provider            = "azure_openai"
+azure_openai_endpoint   = "https://my-openai.openai.azure.com"
+azure_openai_deployment = "gpt-4o-mini"
+llm_api_key_secret_name = "azure-openai-api-key"
+kv_allowed_ips          = ["203.0.113.10/32"]
+# external_rabbitmq_url = "amqps://user:pass@host.rmq.cloudamqp.com/vhost"  # set via TF_VAR_ in CI

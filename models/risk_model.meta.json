@@ -1,0 +1,47 @@
+{
+ "version": "20261127212617",
+ "trained_at": "2026-11-27T21:26:17.168793+00:00",
+ "features": [
+  "volume_total",
+  "volume_in",
+  "volume_out",
+  "volume_max",
+  "log_volume_total",
+  "txn_count",
+  "txns_per_active_day",
+  "active_days",
+  "recent_7d_vs_baseline",
+  "max_gap_days",
+  "high_risk_txn_share",
+  "high_risk_amount",
+  "foreign_txn_share",
+  "account_age_days",
+  "cash_in_share",
+  "near_threshold_cash_count",
+  "distinct_counterparties",
+  "inflow_outflow_ratio"
+ ],
+ "n_train": 3000,
+ "n_test": 500,
+ "metrics": {
+  "roc_auc": 1.0,
+  "average_precision": 1.0,
+  "precision_at_0_5": 1.0,
+  "recall_at_0_5": 1.0,
+  "test_positives": 30.0
+ },
+ "params": {
+  "n_estimators": 300,
+  "max_depth": 4,
+  "learning_rate": 0.08,
+  "subsample": 0.9,
+  "colsample_bytree": 0.9,
+  "min_child_weight": 2,
+  "eval_metric": "aucpr",
+  "tree_method": "hist",
+  "random_state": 7,
+  "n_jobs": 4,
+  "scale_pos_weight": 15.667
+ },
+ "data": "synthetic generator; train seeds [1, 2, 3, 4, 5, 6], test seed 42, 500 accounts x 60 days each"
+}
