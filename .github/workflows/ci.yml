@@ -150,7 +150,7 @@ jobs:
             terraform -chdir=terraform/$cloud init -backend=false -input=false
             terraform -chdir=terraform/$cloud validate
           done
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
         with: { version: v3.16.4 }
       - name: helm lint + render
         run: |
