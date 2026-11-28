@@ -11,6 +11,7 @@ config:
   ARGUS_LLM_PROVIDER: openai
   ARGUS_TRUST_FORWARDED_FOR: "true"
   ARGUS_JSON_LOGS: "true"
+  HF_HUB_OFFLINE: "1"  # BGE model is baked into the image; never download at runtime
   ARGUS_CORS_ORIGINS: '["https://argus.example-bank.com"]'
 
 # Secret values. Prefer existingSecret (created by Terraform from OCI Vault or by an external

@@ -144,9 +144,9 @@ jobs:
         with: { terraform_version: "1.10.5" }
       - name: terraform fmt
         run: terraform fmt -check -recursive terraform
-      - name: terraform validate (aws, azure, oci)
+      - name: terraform validate (aws-bootstrap, aws, azure, oci)
         run: |
-          for cloud in aws azure oci; do
+          for cloud in aws-bootstrap aws azure oci; do
             terraform -chdir=terraform/$cloud init -backend=false -input=false
             terraform -chdir=terraform/$cloud validate
           done
@@ -183,9 +183,12 @@ jobs:
           - name: argus-backend
             context: .
             file: docker/Dockerfile
+            # Bake the BGE model in: deployed containers are read-only and run with HF_HUB_OFFLINE=1.
+            build-args: PRELOAD_EMBEDDINGS=true
           - name: argus-frontend
             context: frontend
             file: docker/frontend.Dockerfile
+            build-args: ""
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -209,6 +212,7 @@ jobs:
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
+          build-args: ${{ matrix.build-args }}
           load: true
           tags: scan/${{ matrix.name }}:ci
           cache-from: type=gha,scope=${{ matrix.name }}
@@ -227,6 +231,7 @@ jobs:
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
+          build-args: ${{ matrix.build-args }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

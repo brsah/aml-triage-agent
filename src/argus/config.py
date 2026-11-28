@@ -23,6 +23,9 @@ class Settings(BaseSettings):
 
     # Paths
     data_dir: Path = Path("data")
+    # Where public regulations are downloaded and indexed from. Defaults to data_dir/regulations;
+    # containers with a read-only root filesystem point it at a writable path such as /tmp.
+    regulations_path: Path | None = None
     runs_dir: Path = Path("runs")
     model_dir: Path = Path("models")  # trained XGBoost risk model (ml/train.py)
 
@@ -159,7 +162,7 @@ class Settings(BaseSettings):
     @property
     def regulations_dir(self) -> Path:
         """Directory holding public regulatory PDFs/Markdown."""
-        return self.data_dir / "regulations"
+        return self.regulations_path or self.data_dir / "regulations"
 
     @property
     def policies_dir(self) -> Path:

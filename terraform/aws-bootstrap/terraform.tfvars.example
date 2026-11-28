@@ -1,0 +1,5 @@
+region              = "us-east-1"
+github_repository   = "your-org/aml-triage-agent"
+github_environments = ["staging", "prod"]
+# Set to false if this AWS account already has the GitHub OIDC provider.
+create_oidc_provider = true

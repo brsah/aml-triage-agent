@@ -1,5 +1,5 @@
-bucket         = "my-org-terraform-state"
+bucket         = "argus-tfstate-<account-id>-us-east-1" # terraform/aws-bootstrap output TF_STATE_BUCKET
 key            = "argus/prod/aws.tfstate"
 region         = "us-east-1"
-dynamodb_table = "terraform-locks"
+dynamodb_table = "argus-terraform-locks"                 # output TF_LOCK_TABLE
 encrypt        = true

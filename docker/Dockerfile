@@ -46,11 +46,13 @@ COPY --chown=argus:argus migrations ./migrations
 COPY --chown=argus:argus models ./models
 COPY --chown=argus:argus data/policies ./data/policies
 COPY --chown=argus:argus data/regulations/SOURCES.md ./data/regulations/SOURCES.md
-USER argus
-# Optionally bake the BGE model into the image (no download at first start, works offline).
+# Optionally bake the BGE model into the image, so containers with a read-only filesystem and
+# HF_HUB_OFFLINE=1 never download it (CI builds release images with PRELOAD_EMBEDDINGS=true).
 RUN if [ "$PRELOAD_EMBEDDINGS" = "true" ]; then \
-      python -c "from sentence_transformers import SentenceTransformer as S; S('BAAI/bge-large-en-v1.5')"; \
+      python -c "from sentence_transformers import SentenceTransformer as S; S('BAAI/bge-large-en-v1.5')" \
+      && chown -R argus:argus "$HF_HOME"; \
     fi
+USER argus
 EXPOSE 8000 9100
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
   CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)"

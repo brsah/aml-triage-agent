@@ -7,7 +7,7 @@ resource "aws_ecs_cluster" "main" {
 }
 
 resource "aws_cloudwatch_log_group" "app" {
-  for_each          = toset(["api", "worker", "frontend", "migrate"])
+  for_each          = toset(["api", "worker", "frontend", "migrate", "bootstrap"])
   name              = "/argus/${var.environment}/${each.value}"
   retention_in_days = var.log_retention_days
   kms_key_id        = aws_kms_key.main.arn
@@ -84,6 +84,8 @@ locals {
     { name = "ARGUS_CORS_ORIGINS", value = jsonencode(["https://${var.app_domain}"]) },
     { name = "ARGUS_OTEL_ENDPOINT", value = var.otel_endpoint },
     { name = "ARGUS_JSON_LOGS", value = "true" },
+    # The BGE model is baked into the image (PRELOAD_EMBEDDINGS=true); never download at runtime.
+    { name = "HF_HUB_OFFLINE", value = "1" },
   ]
   backend_secrets = concat(
     [
@@ -107,11 +109,24 @@ locals {
   }
 }
 
+locals {
+  # Only the bootstrap task receives the generated admin password; regulations are downloaded
+  # to /tmp because the root filesystem is read-only (policies stay in the image).
+  bootstrap_env = concat(local.backend_env, [
+    { name = "ARGUS_REGULATIONS_PATH", value = "/tmp/regulations" },
+  ])
+  bootstrap_secrets = concat(local.backend_secrets, [
+    { name = "ARGUS_BOOTSTRAP_ADMIN_PASSWORD", valueFrom = aws_secretsmanager_secret.app["admin-password"].arn },
+  ])
+}
+
 resource "aws_ecs_task_definition" "backend" {
   for_each = {
     api     = { cpu = 1024, memory = 4096, command = null, port = 8000 }
     worker  = { cpu = 2048, memory = 8192, command = ["argus", "worker"], port = 9100 }
     migrate = { cpu = 512, memory = 1024, command = ["argus", "db-upgrade"], port = null }
+    # First-run setup (idempotent): fetch + index documents, create the first admin.
+    bootstrap = { cpu = 2048, memory = 8192, command = ["argus", "bootstrap"], port = null }
   }
   family                   = "${local.prefix}-${each.key}"
   requires_compatibilities = ["FARGATE"]
@@ -132,8 +147,8 @@ resource "aws_ecs_task_definition" "backend" {
     image        = var.backend_image
     essential    = true
     command      = each.value.command
-    environment  = local.backend_env
-    secrets      = local.backend_secrets
+    environment  = each.key == "bootstrap" ? local.bootstrap_env : local.backend_env
+    secrets      = each.key == "bootstrap" ? local.bootstrap_secrets : local.backend_secrets
     portMappings = each.value.port == null ? [] : [{ containerPort = each.value.port, protocol = "tcp" }]
     logConfiguration = {
       logDriver = "awslogs"

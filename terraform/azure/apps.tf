@@ -38,6 +38,7 @@ locals {
     ARGUS_TRUST_FORWARDED_FOR     = "true"
     ARGUS_CORS_ORIGINS            = jsonencode(["https://${var.app_hostname}"])
     ARGUS_JSON_LOGS               = "true"
+    HF_HUB_OFFLINE                = "1" # BGE model is baked into the image
   }
   backend_secret_env = merge(
     {

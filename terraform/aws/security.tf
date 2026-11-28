@@ -125,6 +125,11 @@ resource "random_password" "db" {
   special = false
 }
 
+resource "random_password" "admin" {
+  length  = 32
+  special = false
+}
+
 resource "random_password" "jwt" {
   length  = 64
   special = false
@@ -141,7 +146,7 @@ resource "random_password" "mq" {
 }
 
 resource "aws_secretsmanager_secret" "app" {
-  for_each                = toset(["database-url", "jwt-secret", "redis-url", "rabbitmq-url"])
+  for_each                = toset(["database-url", "jwt-secret", "redis-url", "rabbitmq-url", "admin-password"])
   name                    = "${local.prefix}/${each.value}"
   kms_key_id              = aws_kms_key.main.arn
   recovery_window_in_days = 30
@@ -154,6 +159,8 @@ locals {
     "jwt-secret"   = random_password.jwt.result
     "redis-url"    = "rediss://:${random_password.redis.result}@${aws_elasticache_replication_group.redis.primary_endpoint_address}:6379/0"
     "rabbitmq-url" = "amqps://argus:${random_password.mq.result}@${local.mq_host}:5671/"
+    # First admin's password (user "admin"); read it once from Secrets Manager, then rotate it in the UI.
+    "admin-password" = random_password.admin.result
   }
 }
 

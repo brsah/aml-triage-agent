@@ -167,6 +167,35 @@ def cmd_create_user(s: Settings, a: argparse.Namespace) -> None:
     print(f"created {user.role} {user.username}")
 
 
+def cmd_bootstrap(s: Settings, a: argparse.Namespace) -> None:
+    """Idempotent first-run setup: public documents, pgvector index, first admin account."""
+    import os
+
+    from argus.application.usecases import ensure_admin
+    from argus.auth.security import hash_password
+    from argus.bootstrap import session_factory
+    from argus.database.platform_stores import SqlAuditSink, SqlUserStore
+
+    cmd_fetch_docs(s, a)
+    cmd_index(s, a)
+    password = os.environ.get("ARGUS_BOOTSTRAP_ADMIN_PASSWORD", "")
+    if not password:
+        print("ARGUS_BOOTSTRAP_ADMIN_PASSWORD not set: no admin account created")
+        return
+    if len(password) < 12:
+        sys.exit("ARGUS_BOOTSTRAP_ADMIN_PASSWORD must be at least 12 characters")
+    username = os.environ.get("ARGUS_BOOTSTRAP_ADMIN_USERNAME", "admin")
+    factory = session_factory(s)
+    created = ensure_admin(
+        SqlUserStore(factory),
+        SqlAuditSink(factory),
+        username,
+        hash_password(password),
+        "cli:bootstrap",
+    )
+    print(f"created admin {username}" if created else "users already exist: admin unchanged")
+
+
 def cmd_score(s: Settings, _: argparse.Namespace) -> None:
     from argus.application.usecases import score_customers
     from argus.bootstrap import load_scorer, session_factory
@@ -221,6 +250,9 @@ def build_parser() -> argparse.ArgumentParser:
     u.add_argument("--role", required=True, choices=["admin", "analyst", "manager", "auditor"])
     sub.add_parser("worker", help="consume the RabbitMQ investigation queue")
     sub.add_parser("score", help="score every customer with the trained risk model")
+    sub.add_parser(
+        "bootstrap", help="first-run setup: fetch + index documents, create the first admin"
+    )
     return p
 
 
@@ -236,6 +268,7 @@ HANDLERS = {
     "create-user": cmd_create_user,
     "worker": cmd_worker,
     "score": cmd_score,
+    "bootstrap": cmd_bootstrap,
 }
 
 
