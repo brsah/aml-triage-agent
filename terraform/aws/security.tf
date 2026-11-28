@@ -72,10 +72,21 @@ resource "aws_security_group" "tasks" {
     security_groups = [aws_security_group.alb.id]
   }
   egress {
-    description = "Outbound (AWS APIs via endpoints, hosted LLM via NAT)"
+    description = "Database, cache, broker and VPC endpoints"
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
+    cidr_blocks = [var.vpc_cidr]
+  }
+  # HTTPS only, via NAT: hosted LLM / embedding APIs (OpenAI, Azure OpenAI) and AWS public
+  # endpoints have no fixed IP ranges to allow-list.
+  #trivy:ignore:AWS-0104
+  #trivy:ignore:AVD-AWS-0104
+  egress {
+    description = "HTTPS to hosted LLM APIs and AWS services"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
   }
 }

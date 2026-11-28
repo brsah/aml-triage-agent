@@ -105,7 +105,7 @@ variable "log_retention_days" {
 }
 
 variable "otel_endpoint" {
-  description = "OTLP/HTTP collector (e.g. an ADOT collector service); empty disables tracing"
+  description = "OTLP/HTTP collector (e.g. an ADOT collector service); empty disables tracing. Must be inside the VPC or HTTPS on 443 (task egress)"
   type        = string
   default     = ""
 }

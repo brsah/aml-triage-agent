@@ -3,6 +3,9 @@ resource "aws_s3_bucket" "alb_logs" {
   force_destroy = var.environment != "prod"
 }
 
+# ALB access-log delivery supports SSE-S3 only, so a customer-managed KMS key is not possible here.
+#trivy:ignore:AWS-0132
+#trivy:ignore:AVD-AWS-0132
 resource "aws_s3_bucket_server_side_encryption_configuration" "alb_logs" {
   bucket = aws_s3_bucket.alb_logs.id
   rule {
@@ -45,6 +48,9 @@ resource "aws_s3_bucket_policy" "alb_logs" {
   })
 }
 
+# Internet-facing by design: the public HTTPS entry point, behind WAF, TLS-only listeners.
+#trivy:ignore:AWS-0053
+#trivy:ignore:AVD-AWS-0053
 resource "aws_lb" "main" {
   name                       = local.prefix
   load_balancer_type         = "application"
