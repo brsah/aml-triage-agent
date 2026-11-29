@@ -1,0 +1,12 @@
+# Automatic HTTPS (Let's Encrypt) for the dashboard and the API.
+{$APP_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy frontend:8080
+}
+
+{$API_DOMAIN} {
+	encode zstd gzip
+	# Prometheus metrics stay private.
+	respond /metrics* 404
+	reverse_proxy api:8000
+}

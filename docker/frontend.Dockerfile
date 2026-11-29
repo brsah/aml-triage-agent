@@ -6,7 +6,12 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
 ARG VITE_API_URL=http://localhost:8000
-ENV VITE_API_URL=${VITE_API_URL}
+# Public demo builds only (deploy/oracle-free): read-only login shown on the sign-in page.
+ARG VITE_DEMO_USERNAME=""
+ARG VITE_DEMO_PASSWORD=""
+ENV VITE_API_URL=${VITE_API_URL} \
+    VITE_DEMO_USERNAME=${VITE_DEMO_USERNAME} \
+    VITE_DEMO_PASSWORD=${VITE_DEMO_PASSWORD}
 RUN npm run build
 
 FROM nginxinc/nginx-unprivileged:1.31-alpine AS runtime

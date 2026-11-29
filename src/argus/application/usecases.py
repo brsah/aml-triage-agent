@@ -208,3 +208,33 @@ def ensure_admin(
         {"event": "user_created", "username": username, "role": "admin", "via": "bootstrap"},
     )
     return True
+
+
+def ensure_demo_user(
+    users: UserStore, audit: AuditSink, username: str, password_hash: str, actor: str
+) -> bool:
+    """Create the public demo account as a read-only ``auditor``; returns True if created.
+
+    Visitors can browse alerts, investigations and the audit trail but cannot start
+    investigations or record decisions. An existing user of that name is never changed.
+    """
+    if users.get(username) is not None:
+        return False
+    users.create(username, "auditor", password_hash)
+    audit.append(
+        actor,
+        "configuration_change",
+        {"event": "user_created", "username": username, "role": "auditor", "via": "demo-seed"},
+    )
+    return True
+
+
+def demo_alerts_to_investigate(
+    open_alert_ids: list[str], investigated: int, target: int
+) -> list[str]:
+    """Highest-priority open alerts still needed to reach ``target`` demo investigations.
+
+    ``open_alert_ids`` is ordered by priority; already-investigated alerts count towards the
+    target, so re-running the seed never repeats LLM work.
+    """
+    return open_alert_ids[: max(0, target - investigated)]
