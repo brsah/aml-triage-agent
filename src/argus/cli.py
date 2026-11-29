@@ -1,5 +1,5 @@
-"""Command line: argus db-upgrade | create-user | fetch-docs | generate | index | alerts | triage
-| ask | worker | eval."""
+"""Command line: argus db-upgrade | create-user | bootstrap | demo-seed | fetch-docs | generate
+| index | alerts | triage | ask | worker | eval."""
 
 from __future__ import annotations
 
@@ -196,6 +196,60 @@ def cmd_bootstrap(s: Settings, a: argparse.Namespace) -> None:
     print(f"created admin {username}" if created else "users already exist: admin unchanged")
 
 
+def cmd_demo_seed(s: Settings, a: argparse.Namespace) -> None:
+    """Idempotent public-demo data: synthetic alerts and risk scores, a few investigations left
+    awaiting approval, and a read-only demo account. Decisions are never recorded here: the
+    human approval step stays human."""
+    import os
+
+    from argus.application.usecases import demo_alerts_to_investigate, ensure_demo_user
+    from argus.auth.security import hash_password
+    from argus.bootstrap import build_service, load_scorer, session_factory
+    from argus.database.platform_stores import SqlAuditSink, SqlUserStore
+    from argus.database.repositories import AlertRepository
+
+    factory = session_factory(s)
+
+    def all_alerts() -> list[tuple[str, str]]:
+        with factory() as session:
+            return [(al.alert_id, st) for al, st in AlertRepository(session).list(limit=100_000)]
+
+    alerts = all_alerts()
+    if not alerts:
+        cmd_generate(s, a)
+        if load_scorer(s) is not None:
+            cmd_score(s, a)
+        alerts = all_alerts()
+    open_ids = [alert_id for alert_id, status in alerts if status == "open"]
+    todo = demo_alerts_to_investigate(open_ids, len(alerts) - len(open_ids), a.investigations)
+    if todo:
+        service, _, close = build_service(s, factory)
+        try:
+            for alert_id in todo:
+                result = service.triage(alert_id, actor="cli:demo-seed")
+                print(f"investigated {alert_id}: {result.status}, awaiting approval")
+        finally:
+            close()
+    else:
+        print("demo investigations already present")
+
+    password = os.environ.get("ARGUS_DEMO_PASSWORD", "")
+    if not password:
+        print("ARGUS_DEMO_PASSWORD not set: no demo account created")
+        return
+    if len(password) < 12:
+        sys.exit("ARGUS_DEMO_PASSWORD must be at least 12 characters")
+    username = os.environ.get("ARGUS_DEMO_USERNAME", "demo")
+    created = ensure_demo_user(
+        SqlUserStore(factory),
+        SqlAuditSink(factory),
+        username,
+        hash_password(password),
+        "cli:demo-seed",
+    )
+    print(f"created read-only demo user {username}" if created else f"user {username} exists")
+
+
 def cmd_score(s: Settings, _: argparse.Namespace) -> None:
     from argus.application.usecases import score_customers
     from argus.bootstrap import load_scorer, session_factory
@@ -253,6 +307,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser(
         "bootstrap", help="first-run setup: fetch + index documents, create the first admin"
     )
+    d = sub.add_parser(
+        "demo-seed", help="public demo: synthetic data, a few investigations, read-only login"
+    )
+    d.add_argument("--investigations", type=int, default=3, help="paused investigations to keep")
+    d.add_argument("--accounts", type=int, default=500)
+    d.add_argument("--days", type=int, default=60)
+    d.add_argument("--seed", type=int, default=42)
     return p
 
 
@@ -269,6 +330,7 @@ HANDLERS = {
     "worker": cmd_worker,
     "score": cmd_score,
     "bootstrap": cmd_bootstrap,
+    "demo-seed": cmd_demo_seed,
 }
 
 

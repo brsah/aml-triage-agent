@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError, createApi, type Investigation } from "../api";
 import { App, makeQueryClient } from "../App";
 import { AuthProvider, can } from "../auth";
+import { LoginPage } from "../pages/Login";
 
 type Handler = (url: URL, init: RequestInit) => unknown;
 
@@ -139,6 +140,24 @@ describe("Argus dashboard", () => {
     expect(can("auditor", "audit:read")).toBe(true);
     expect(can("analyst", "approvals:write")).toBe(false);
     expect(can(null, "read")).toBe(false);
+  });
+
+  it("offers a one-click read-only login on public demo builds only", async () => {
+    const user = userEvent.setup();
+    const fetchImpl = fakeFetch({ "GET /dashboard": () => dashboard }, "auditor");
+    const { unmount } = render(
+      <AuthProvider baseUrl="http://api.test" fetchImpl={fetchImpl}>
+        <LoginPage demo={{ username: "demo", password: "correct-horse-battery" }} />
+      </AuthProvider>,
+    );
+    expect(screen.getByRole("note", { name: "Demo account" })).toHaveTextContent("demo");
+    await user.click(screen.getByRole("button", { name: "Use demo login" }));
+    expect(screen.getByLabelText("Username")).toHaveValue("demo");
+    expect(screen.getByLabelText("Password")).toHaveValue("correct-horse-battery");
+    unmount();
+
+    renderApp(fakeFetch({}));
+    expect(screen.queryByRole("button", { name: "Use demo login" })).not.toBeInTheDocument();
   });
 });
 

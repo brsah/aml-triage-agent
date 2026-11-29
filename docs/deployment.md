@@ -96,6 +96,68 @@ The OKE API endpoint is private, so `terraform apply` (which installs the Helm r
 from a self-hosted runner inside the VCN or through OCI Bastion. The ingress controller and
 TLS certificate (`argus-tls`) are cluster prerequisites.
 
+## Free public demo (Oracle Cloud Always Free, `deploy/oracle-free`)
+
+The cloud modules above are production-shaped and cost money. For a portfolio demo, the whole
+stack runs on one Oracle Cloud **Always Free** Arm VM (Ampere A1, 4 OCPU / 24 GB) with
+`docker compose`. Caddy (automatic Let's Encrypt HTTPS) is the only public service; the LLM
+is Ollama on the CPU (`qwen2.5:3b`, the project default), so there is no API bill.
+
+What visitors get: a sign-in page with a one-click **read-only demo login** (role `auditor`)
+showing synthetic alerts, risk scores, a few investigations awaiting approval, evidence with
+citations, and the audit trail. Visitors cannot start investigations or record decisions, so
+they cannot load the CPU or change the demo.
+
+Limits: one VM (no high availability, no managed backups), slow CPU-only investigations, and
+synthetic data only. Oracle may reclaim Always Free VMs that stay idle for 7 days (CPU,
+network, and memory usage all very low); check the current
+[Always Free policy](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm).
+
+### Step by step
+
+1. **Oracle Cloud account**: sign up at <https://www.oracle.com/cloud/free/> (a card is
+   needed for verification; Always Free resources are not charged). Choose your **home
+   region** carefully: Always Free Arm capacity exists only there and cannot be moved later.
+2. **Create the VM**: console -> **Compute -> Instances -> Create instance**.
+    - Image: **Canonical Ubuntu 24.04** (the non-minimal one).
+    - Shape: **Change shape -> Ampere -> VM.Standard.A1.Flex**, 4 OCPUs, 24 GB memory
+      (labelled "Always Free-eligible").
+    - Networking: keep the default new VCN and public subnet, **assign a public IPv4 address**.
+    - SSH keys: **Generate a key pair for me** and download the private key (or upload your
+      own public key).
+    - Boot volume: 100 GB is plenty (Always Free includes 200 GB in total).
+    - "Out of capacity": try another availability domain, fewer OCPUs (2 OCPU / 12 GB also
+      works), or retry later.
+3. **Open ports 80 and 443 in the VCN**: instance page -> **Virtual cloud network** -> the
+   subnet -> **Security list** -> **Add ingress rules**: source `0.0.0.0/0`, TCP, destination
+   ports `80,443`. (`setup.sh` opens the VM's own firewall.)
+4. **Free hostnames**: sign in at <https://www.duckdns.org>, create two subdomains (for
+   example `argus-demo` and `argus-demo-api`) and set both to the VM's **public IP**. Your own
+   domain works the same way with two A records.
+5. **Connect and run the setup** (from your PC; Windows 10+ has `ssh` built in):
+
+    ```bash
+    ssh -i path/to/private.key ubuntu@<public-ip>
+    git clone https://github.com/<owner>/aml-triage-agent.git
+    cd aml-triage-agent/deploy/oracle-free
+    APP_DOMAIN=argus-demo.duckdns.org API_DOMAIN=argus-demo-api.duckdns.org ./setup.sh
+    ```
+
+    The script installs Docker, opens the firewall, writes random secrets to `.env` (mode
+    600, git-ignored), builds the images for Arm (the BGE model is baked in), starts the
+    stack, pulls the Ollama model, runs `argus bootstrap` (documents, index, `admin`) and
+    `argus demo-seed` (synthetic data, risk scores, three investigations, the `demo` login).
+    The first run takes a while; re-running it is safe.
+6. **Open** `https://argus-demo.duckdns.org` and click **Use demo login**. Your own admin
+   password is `ARGUS_BOOTSTRAP_ADMIN_PASSWORD` in `.env`.
+7. **Show the full workflow** (optional, recommended): as admin, create an analyst and a
+   manager under **Settings -> Users**; start an investigation as the analyst and approve it
+   as the manager. Decisions are always made by people, so the demo seed never records one.
+
+Updating later: `git pull && docker compose up -d --build` in `deploy/oracle-free`. To change
+the demo password, edit `ARGUS_DEMO_PASSWORD` in `.env` before the first `demo-seed` (it is
+baked into the frontend build, and an existing `demo` user is never modified).
+
 ## Any Kubernetes
 
 ```bash

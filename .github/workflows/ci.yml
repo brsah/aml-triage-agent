@@ -157,6 +157,17 @@ jobs:
           SETS="--set secrets.ARGUS_DATABASE_URL=x --set secrets.ARGUS_JWT_SECRET=x --set secrets.ARGUS_REDIS_URL=x --set secrets.ARGUS_RABBITMQ_URL=x --set rabbitmq.password=x --set rabbitmq.erlangCookie=x"
           helm lint deploy/helm/argus $SETS
           helm template argus deploy/helm/argus $SETS > /dev/null
+      - name: docker compose config (local + Oracle free demo)
+        env:
+          APP_DOMAIN: app.example.com
+          API_DOMAIN: api.example.com
+          POSTGRES_PASSWORD: x
+          RABBITMQ_PASSWORD: x
+          ARGUS_JWT_SECRET: x
+        run: |
+          docker compose -f docker-compose.yml config -q
+          docker compose -f deploy/oracle-free/docker-compose.yml config -q
+          bash -n deploy/oracle-free/setup.sh
 
   docs:
     runs-on: ubuntu-latest

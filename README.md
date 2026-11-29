@@ -40,6 +40,7 @@ flowchart LR
 | Frontend | React 19 + TypeScript: Dashboard, Alerts, Investigations, Evidence Explorer, Approvals, Analytics, Settings |
 | Delivery | Dockerfiles, docker-compose (12 services), GitHub Actions (lint, unit, integration, frontend, security scans, IaC validation, docs, image build/scan/push with SBOM), deploy workflow |
 | Cloud | Terraform for AWS (ECS Fargate, RDS, ElastiCache, Amazon MQ, S3, WAF), Azure (Container Apps, PostgreSQL Flexible, Key Vault, Redis), OCI (OKE, PostgreSQL, OCI Cache, Object Storage, Vault) + Helm chart |
+| Free demo | One Oracle Cloud Always Free Arm VM: docker compose + Caddy HTTPS + Ollama, read-only demo login ([guide](docs/deployment.md#free-public-demo-oracle-cloud-always-free-deployoracle-free)) |
 | Docs | MkDocs site in `docs/` (`make site`) |
 
 ## Quick start
