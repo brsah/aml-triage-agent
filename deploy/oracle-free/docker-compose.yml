@@ -1,6 +1,6 @@
 # Argus AI on one Oracle Cloud "Always Free" Arm VM (4 OCPU / 24 GB): a public demo at no cost.
 #   cd deploy/oracle-free && ./setup.sh      # first time (installs Docker, writes .env, seeds)
-#   docker compose up -d --build             # later updates
+#   docker compose build migrate frontend && docker compose up -d   # later updates
 # Only Caddy is reachable from the internet (80/443, automatic Let's Encrypt certificates).
 # Everything else lives on the private compose network. Single host: no high availability or
 # managed backups, so use synthetic data only.

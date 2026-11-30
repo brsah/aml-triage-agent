@@ -154,9 +154,21 @@ network, and memory usage all very low); check the current
    manager under **Settings -> Users**; start an investigation as the analyst and approve it
    as the manager. Decisions are always made by people, so the demo seed never records one.
 
-Updating later: `git pull && docker compose up -d --build` in `deploy/oracle-free`. To change
+Updating later: `git pull && docker compose build migrate frontend && docker compose up -d` in
+`deploy/oracle-free` (`api`, `worker` and `migrate` share one image, so build it once). To change
 the demo password, edit `ARGUS_DEMO_PASSWORD` in `.env` before the first `demo-seed` (it is
 baked into the frontend build, and an existing `demo` user is never modified).
+
+### Same setup on a Google Cloud free-trial VM
+
+Google Cloud's Always Free VM (e2-micro, 1 GB) is too small, but the new-account trial credit
+runs the same setup for a limited time (the VM stops when the trial ends unless the account is
+upgraded). Differences from the Oracle steps: create a Compute Engine VM with **Ubuntu 24.04
+LTS (x86/64)**, machine type **e2-standard-4** (4 vCPU, 16 GB), a 50 GB disk, **Allow HTTP
+traffic** and **Allow HTTPS traffic** ticked, and a **reserved static external IP** (an
+ephemeral IP changes on every stop/start). Connect with the console's **SSH** button, then run
+step 5 unchanged. Set a billing budget alert first and check the cost of running the VM
+around the clock in the [pricing calculator](https://cloud.google.com/products/calculator).
 
 ## Any Kubernetes
 
