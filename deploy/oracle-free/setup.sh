@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # One-command setup of the public Argus demo on an Oracle Cloud Always Free Ubuntu VM (Arm).
+# Works the same on any Ubuntu 24.04 VM with >= 16 GB RAM (for example a Google Cloud trial VM).
 # Safe to re-run: secrets are generated once, the seed never repeats work.
 #   APP_DOMAIN=argus-demo.duckdns.org API_DOMAIN=argus-demo-api.duckdns.org ./setup.sh
 set -euo pipefail
@@ -45,8 +46,10 @@ EOF
 fi
 set -a; . ./.env; set +a
 
-# 4. Build for this machine's CPU (Arm) and start everything.
-$DOCKER compose build
+# 4. Build for this machine's CPU (Arm on Oracle, x86 elsewhere) and start everything.
+# api, worker and migrate share one backend image: build it once (parallel builds of the same
+# image collide while pulling base layers), plus the frontend.
+$DOCKER compose build migrate frontend
 $DOCKER compose up -d
 until $DOCKER compose exec -T ollama ollama list >/dev/null 2>&1; do sleep 2; done
 $DOCKER compose exec -T ollama ollama pull "$ARGUS_LLM_MODEL"
