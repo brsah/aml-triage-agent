@@ -165,7 +165,9 @@ services:
     ports: ["8080:8080"]
     depends_on: [api]
     read_only: true
-    tmpfs: [/tmp, /etc/nginx/conf.d, /var/cache/nginx]
+    # nginx runs as uid 101 and renders its site config into conf.d at start-up; tmpfs mounts are
+    # root-owned by default, which left nginx without a server block.
+    tmpfs: [/tmp, "/etc/nginx/conf.d:uid=101,gid=101", "/var/cache/nginx:uid=101,gid=101"]
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
     restart: unless-stopped
