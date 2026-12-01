@@ -206,7 +206,7 @@ def build_service(
 ) -> tuple[TriageService, Tools, Callable[[], None]]:
     """Investigation service over PostgreSQL (SQL tools, pgvector, Postgres checkpointer)."""
     store = PgVectorStore(factory, embedder or embedder_from_settings(s))
-    tools = Tools(SqlTransactionSource(factory), store if store.count() else None, s)
+    tools = Tools(SqlTransactionSource(factory), store, s)  # index used once it has chunks
     saver, close = postgres_checkpointer(s)
     service = TriageService(
         tools,
