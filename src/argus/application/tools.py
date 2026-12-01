@@ -30,8 +30,20 @@ class Tools:
         self, store: TransactionSource, index: VectorStore | None, settings: Settings
     ) -> None:
         self.store = store
-        self.index = index
+        self._index = index
+        self._index_ready = False
         self.settings = settings
+
+    @property
+    def index(self) -> VectorStore | None:
+        """The document index, or None while it is empty.
+
+        Emptiness is re-checked until documents appear, so an API or worker started before
+        `argus bootstrap`/`argus index` picks the index up without a restart.
+        """
+        if self._index is not None and not self._index_ready:
+            self._index_ready = self._index.count() > 0
+        return self._index if self._index_ready else None
 
     def get_account_summary(self, account_id: str) -> AccountSummary:
         """Counts, totals in/out, active days, and customer name for one account."""

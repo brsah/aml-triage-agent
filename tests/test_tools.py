@@ -69,3 +69,26 @@ def test_summary_counterparties_and_search(tools: Tools) -> None:
     assert len(top) == 1 and top[0].counterparty == "CASH" and top[0].total_amount == 47_500
     res = tools.search_regulations("cash deposits below the threshold", k=1)
     assert res.chunks[0].doc == "structuring_guide"
+
+
+def test_t89_index_built_after_start_is_used_without_restart(
+    tx_df: pd.DataFrame,
+    accounts_df: pd.DataFrame,
+    reg_index: InMemoryVectorStore,
+    settings: Settings,
+) -> None:
+    """T89: tools built while the document index is still empty (API/worker started before
+    `argus bootstrap` indexed) report it unavailable, then use it once chunks are added."""
+    from argus.rag.embedders import HashingEmbedder
+
+    empty = InMemoryVectorStore(HashingEmbedder())
+    tools = Tools(InMemoryTransactionSource(tx_df, accounts_df), empty, settings)
+    assert tools.index is None
+    with pytest.raises(ToolError) as err:
+        tools.search_regulations("cash deposits below the threshold")
+    assert err.value.code == "unavailable"
+
+    empty.add(reg_index.chunks)
+    assert tools.index is empty
+    res = tools.search_regulations("cash deposits below the threshold", k=1)
+    assert res.chunks[0].doc == "structuring_guide"
