@@ -86,14 +86,14 @@ def chunk_pages(
 # blocks scripted downloads, so it is optional and must be saved manually (see SOURCES.md).
 DOC_SOURCES = {
     "fincen_ctr_reference_guide.pdf": (
-        "https://www.fincen.gov/sites/default/files/shared/CTRPamphlet.pdf"
+        "https://www.fincen.gov/system/files/shared/CTRPamphlet.pdf"
     ),
     "fincen_money_mule_advisory_2020.pdf": (
-        "https://www.fincen.gov/sites/default/files/advisory/2020-07-07/"
+        "https://www.fincen.gov/system/files/advisory/2020-07-07/"
         "Advisory_%20Imposter_and_Money_Mule_COVID_19_508_FINAL.pdf"
     ),
     "fincen_funnel_accounts_advisory_2014.pdf": (
-        "https://www.fincen.gov/sites/default/files/advisory/FIN-2014-A005.pdf"
+        "https://www.fincen.gov/system/files/advisory/FIN-2014-A005.pdf"
     ),
 }
 
