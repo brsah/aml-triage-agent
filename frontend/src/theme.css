@@ -128,6 +128,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .table-card tbody tr:hover { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
 td.num, th.num { text-align: right; }
 .nowrap { white-space: nowrap; }
+td.wide { min-width: 240px; }
 
 /* Controls */
 button, select, input, textarea {
@@ -183,7 +184,7 @@ pre.excerpt { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inher
 /* Tablets and phones: the navigation becomes a bar at the top */
 @media (max-width: 860px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
-  .nav { position: static; height: auto; flex-direction: row; align-items: center; overflow-x: auto; padding: 0.7rem 0.9rem; }
+  .nav { position: static; height: auto; flex-direction: row; align-items: center; overflow-x: auto; scrollbar-width: none; padding: 0.7rem 0.9rem; }
   .nav .brand { padding: 0 0.6rem 0 0; }
   .nav .brand span, .nav a svg { display: none; }
   .nav a.active { box-shadow: inset 0 -3px 0 var(--sky); }

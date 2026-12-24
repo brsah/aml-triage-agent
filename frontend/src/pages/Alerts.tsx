@@ -83,7 +83,7 @@ export function AlertsPage() {
             <tbody>
               {alerts.data.map((a) => (
                 <tr key={a.alert_id}>
-                  <td>
+                  <td className="wide">
                     <code>{a.alert_id}</code>
                     <div className="muted small">{a.hits[0]?.explanation}</div>
                   </td>
