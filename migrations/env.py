@@ -12,7 +12,8 @@ from argus.database.orm import Base
 
 config = context.config
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Keep loggers that already exist: by default fileConfig silently disables them.
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 if not config.get_main_option("sqlalchemy.url"):
     url = Settings().database_url.get_secret_value()
     config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
