@@ -5,10 +5,10 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import pytest
-from ml.relative import HISTORY, RELATIVE, history
 from ml.train import dataset, leave_one_out, relative_report, with_relative
 
 from argus.config import Settings
+from argus.ml.relative import HISTORY, RELATIVE, history
 
 
 def test_t96_relative_features_ignore_the_scale_of_the_data() -> None:

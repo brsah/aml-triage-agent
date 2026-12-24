@@ -86,7 +86,7 @@ model here generalises and the live model stays in place.
 ## Experiment: relative features
 
 `make train-relative` compares the live features (absolute amounts and counts) with relative
-ones (`ml/relative.py`): percentile among peers in the same dataset and period, scale-free
+ones (`argus/ml/relative.py`): percentile among peers in the same dataset and period, scale-free
 ratios, and busiest week against average week. Each model trains on two datasets and is tested
 on the third. From `models/relative/report.md` (real run):
 
@@ -97,7 +97,7 @@ on the third. From `models/relative/report.md` (real run):
 | CHASE-AML | 0.0709 | 0.9896 | 0.1202 | 0.9356 | 0.2154 |
 
 Relative features transfer better to every unseen dataset and do not lose accuracy on the
-datasets trained on. They are **not used at runtime yet**. Caveats:
+datasets trained on. They are used only by the shadow candidate below. Caveats:
 
 - The CHASE-AML gain is flattering: one feature nearly solves that dataset, and the experiment
   was designed after inspecting it. Tide is the harder and more informative test, and the gain
@@ -106,3 +106,29 @@ datasets trained on. They are **not used at runtime yet**. Caveats:
   peers change, and a small or unusual customer base gives unreliable ranks.
 - All three datasets are synthetic. Validate on labelled analyst dispositions before relying on
   any score.
+
+## Shadow mode
+
+A candidate model (relative features, trained on synthetic + Tide data with `make train-shadow`,
+stored in `models/shadow/`) can be scored next to the live model without affecting it.
+
+| Test set | ROC AUC, live | ROC AUC, candidate |
+|---|---|---|
+| Synthetic (ours) | 1.0 | 1.0 |
+| Tide | 0.4511 | 0.8221 |
+| CHASE-AML | 0.0237 | 0.9896 |
+
+From `models/shadow/report.md` (real run). The caveats above apply.
+
+- **Turn on**: set `ARGUS_SHADOW_MODEL_DIR=models/shadow` and restart the API. **Turn off**: unset
+  it. It is off by default.
+- **What happens**: `argus score` and `POST /risk/score` store and audit the live scores first,
+  then score the candidate and log one `shadow scoring` summary (agreement, no customer ids).
+- **What cannot happen**: the candidate never writes to the database, changes an API response or
+  reaches an investigation. If it is missing, corrupt or crashes, an error is logged and live
+  scoring continues.
+- **Compare**: `argus shadow-report --out scores.csv` prints the agreement and the largest
+  disagreements, and optionally writes both scores for every customer. It stores nothing in the
+  database and works while shadow mode is off. The CSV holds customer risk data; protect it.
+- **Before switching**: review the disagreements with analysts and compare both models with
+  labelled dispositions. Agreement alone does not show which model is right.

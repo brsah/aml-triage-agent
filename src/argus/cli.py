@@ -252,7 +252,7 @@ def cmd_demo_seed(s: Settings, a: argparse.Namespace) -> None:
 
 def cmd_score(s: Settings, _: argparse.Namespace) -> None:
     from argus.application.usecases import score_customers
-    from argus.bootstrap import load_scorer, session_factory
+    from argus.bootstrap import load_scorer, load_shadow_scorer, session_factory
     from argus.database.platform_stores import SqlAuditSink, SqlLedgerStore
 
     scorer = load_scorer(s)
@@ -260,9 +260,36 @@ def cmd_score(s: Settings, _: argparse.Namespace) -> None:
         sys.exit(f"no model in {s.model_dir}; run `make train`")
     factory = session_factory(s)
     scores = score_customers(
-        SqlLedgerStore(factory), scorer, SqlAuditSink(factory), s, f"cli:{getpass.getuser()}"
+        SqlLedgerStore(factory),
+        scorer,
+        SqlAuditSink(factory),
+        s,
+        f"cli:{getpass.getuser()}",
+        load_shadow_scorer(s),
     )
     print(f"scored {len(scores)} customers with model {scorer.meta.version}")
+
+
+def cmd_shadow_report(s: Settings, a: argparse.Namespace) -> None:
+    """Compare the live and candidate models on current data; writes nothing to the database."""
+    from argus.application.usecases import shadow_comparison
+    from argus.bootstrap import load_scorer, session_factory
+    from argus.database.platform_stores import SqlLedgerStore
+    from argus.ml.shadow import compare, load_shadow
+
+    live = load_scorer(s)
+    shadow = load_shadow(a.model or s.shadow_model_dir or s.model_dir / "shadow")
+    if live is None or shadow is None:
+        sys.exit("live or candidate model missing; run `make train` / `make train-shadow`")
+    table = shadow_comparison(SqlLedgerStore(session_factory(s)), live, shadow, s)
+    print(f"live {live.meta.version} vs candidate {shadow.meta.version}")
+    for name, value in compare(table["live"], table["shadow"]).items():
+        print(f"  {name}: {value:g}")
+    print("largest disagreements:")
+    print(table.head(a.top).to_string())
+    if a.out:
+        table.to_csv(a.out)
+        print(f"wrote {len(table)} customers to {a.out}")
 
 
 def cmd_worker(s: Settings, _: argparse.Namespace) -> None:
@@ -304,6 +331,10 @@ def build_parser() -> argparse.ArgumentParser:
     u.add_argument("--role", required=True, choices=["admin", "analyst", "manager", "auditor"])
     sub.add_parser("worker", help="consume the RabbitMQ investigation queue")
     sub.add_parser("score", help="score every customer with the trained risk model")
+    sr = sub.add_parser("shadow-report", help="compare live and candidate risk models (read-only)")
+    sr.add_argument("--model", type=Path, help="candidate directory (default: models/shadow)")
+    sr.add_argument("--top", type=int, default=10, help="disagreements to print")
+    sr.add_argument("--out", type=Path, help="also write every customer to this CSV file")
     sub.add_parser(
         "bootstrap", help="first-run setup: fetch + index documents, create the first admin"
     )

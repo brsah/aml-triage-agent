@@ -414,7 +414,12 @@ def _platform_routes(app: FastAPI) -> None:
         if platform.scorer is None:
             raise HTTPException(503, "risk model not trained; run `make train`")
         scores = score_customers(
-            platform.ledger, platform.scorer, platform.audit, platform.settings, user.username
+            platform.ledger,
+            platform.scorer,
+            platform.audit,
+            platform.settings,
+            user.username,
+            platform.shadow,
         )
         return {"model_version": platform.scorer.meta.version, "customers_scored": len(scores)}
 

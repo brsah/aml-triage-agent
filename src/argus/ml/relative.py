@@ -1,4 +1,4 @@
-"""Relative risk features (experiment only; the runtime scorer does not use them).
+"""Relative risk features (used by the shadow candidate, not by the live scorer).
 
 The live features are absolute amounts and counts, so a model learns the scale of its training
 data. These describe an account relative to its peers (percentile within the same population

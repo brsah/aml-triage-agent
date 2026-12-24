@@ -2,7 +2,7 @@ UV ?= uv
 RUN = $(UV) run
 COMPOSE ?= docker compose
 
-.PHONY: setup check lint type test test-db cov docs demo train train-tide train-combined train-relative eval serve worker mcp db-up db-down migrate site load clean
+.PHONY: setup check lint type test test-db cov docs demo train train-tide train-combined train-relative train-shadow eval serve worker mcp db-up db-down migrate site load clean
 
 setup:  ## Install Python 3.12 + pinned deps (uv.lock)
 	$(UV) sync --python 3.12
@@ -52,6 +52,9 @@ train-combined:  ## Train on synthetic + Tide, test on CHASE-AML (0.9 GB downloa
 
 train-relative:  ## Experiment: absolute vs relative features across datasets -> models/relative/report.md
 	$(RUN) python -m ml.train --source relative
+
+train-shadow:  ## Train the shadow-mode candidate (relative features) -> models/shadow/ (not live)
+	$(RUN) python -m ml.train --source shadow
 
 eval:  ## Real-LLM evaluation -> eval/report.md (local only)
 	$(RUN) python -m eval.run_eval
