@@ -2,7 +2,7 @@ UV ?= uv
 RUN = $(UV) run
 COMPOSE ?= docker compose
 
-.PHONY: setup check lint type test test-db cov docs demo train train-tide eval serve worker mcp db-up db-down migrate site load clean
+.PHONY: setup check lint type test test-db cov docs demo train train-tide train-combined eval serve worker mcp db-up db-down migrate site load clean
 
 setup:  ## Install Python 3.12 + pinned deps (uv.lock)
 	$(UV) sync --python 3.12
@@ -46,6 +46,9 @@ train:  ## Train the XGBoost risk model on synthetic data -> models/
 
 train-tide:  ## Train on the public Tide dataset (0.9 GB download) -> models/tide/ (not live)
 	$(RUN) python -m ml.train --source tide
+
+train-combined:  ## Train on synthetic + Tide, test on CHASE-AML (0.9 GB download) -> models/combined/ (not live)
+	$(RUN) python -m ml.train --source combined
 
 eval:  ## Real-LLM evaluation -> eval/report.md (local only)
 	$(RUN) python -m eval.run_eval

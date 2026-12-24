@@ -57,3 +57,28 @@ Do not swap the live model for the Tide one.
   normal ones an account. The loader gives all deposits the same counterparty.
 - **Weak features**: most Tide accounts share a default opening date, and its high-risk list is
   not Argus' sanctions list, so account age and geography are only loosely tested.
+
+## Cross-dataset test (CHASE-AML)
+
+`make train-combined` trains a third model on synthetic + Tide data (equal weight) into
+`models/combined/`, then tests all three models on
+[CHASE-AML](https://zenodo.org/records/24242392) (synthetic, CC BY 4.0, 0.9 GB, not committed),
+which none of them trained on. ROC AUC from `models/combined/report.md` (real run):
+
+| Test set | Live | Tide-only | Combined |
+|---|---|---|---|
+| Synthetic (ours) | 1.0 | 0.3318 | 1.0 |
+| Tide | 0.4511 | 0.8125 | 0.8129 |
+| CHASE-AML (unseen) | 0.0237 | 0.4755 | 0.0709 |
+
+The combined model handles both sources it was trained on but **fails on the unseen one**, so no
+model here generalises and the live model stays in place.
+
+- **Why the score is backwards, not random**: in CHASE-AML suspicious accounts have many
+  counterparties. In our generator, accounts with many counterparties are often harmless
+  merchants or payroll, so models trained on it learned the opposite.
+- **Scale**: the features are absolute amounts and counts, and CHASE-AML accounts are far more
+  active than ours, so even its normal accounts look extreme.
+- **CHASE-AML is an easy test in itself**: the number of counterparties alone separates its
+  classes almost perfectly (see "Best single feature" in the report). A high score on it would
+  prove little, but failing it does show that a model does not transfer.

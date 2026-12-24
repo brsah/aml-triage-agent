@@ -16,7 +16,7 @@ from argus.ml.scorer import RiskScorer
 N_OWNERS = 60
 
 
-def _write_tide(directory: Path) -> None:
+def write_tide(directory: Path) -> None:
     """60 owners with one bank account and one cash wallet each; every 4th owner launders."""
     rng = np.random.default_rng(3)
     nodes, owned, txns = [], [], []
@@ -49,7 +49,7 @@ def _write_tide(directory: Path) -> None:
 @pytest.fixture(scope="module")
 def tide_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     directory = tmp_path_factory.mktemp("tide")
-    _write_tide(directory)
+    write_tide(directory)
     return directory
 
 

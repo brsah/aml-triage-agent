@@ -34,7 +34,7 @@ deterministic verifier, guardrails, and human-approval logic are **refactored, n
 | Topic | Decision |
 |---|---|
 | Spec handling | This file is the source of truth; work proceeds in phases (0.3), each committed separately (owner asked for the full build in one go). |
-| ML labels | Offline `ml/train.py` reads synthetic labels and writes a model artifact; runtime never reads labels. A second, benchmark-only model is trained on the public Tide dataset (HI, CC BY 4.0; downloaded, not committed) into `models/tide/`; it never replaces the live model automatically (owner approved 2026-12-24). |
+| ML labels | Offline `ml/train.py` reads synthetic labels and writes a model artifact; runtime never reads labels. A second, benchmark-only model is trained on the public Tide dataset (HI, CC BY 4.0; downloaded, not committed) into `models/tide/`, and a third on synthetic + Tide data into `models/combined/`; neither replaces the live model automatically. CHASE-AML (CC BY 4.0, not committed) is only a test set (owner approved 2026-12-24). |
 | Embeddings | `BAAI/bge-large-en-v1.5` (MIT, 1024-dim) default; unit tests use an offline hashing embedder. |
 | LLM | Ollama `qwen2.5:3b` default; OpenAI and Azure OpenAI selectable by config. Unit tests use `FakeLLM`. |
 | RAG corpus | 3 public-domain FinCEN documents (downloaded, not committed) + a clearly labelled **sample** internal AML policy for a fictional bank (MIT, committed). FATF stays an optional manual download (© FATF). |
@@ -114,7 +114,8 @@ behavior. Model: XGBoost. Output: 0–100 risk score, stored in the database.
 
 Benchmark: `ml/train.py --source tide` trains on Tide (`ml/tide.py`, a label-free loader) with
 owners and time periods kept apart between training and test, and reports the live and Tide
-models on both Tide and synthetic data.
+models on both Tide and synthetic data. `--source combined` trains on both and tests all three
+models on CHASE-AML (`ml/chase.py`), which no model trains on.
 
 ## 6. Agentic investigation workflow (LangGraph)
 Nodes: 1 Load Alert · 2 Gather Customer History · 3 Retrieve Related Transactions · 4 Search
@@ -211,5 +212,6 @@ ml/  eval/  tests/  terraform/  docker/  frontend/  docs/
 | Deploy | T85–T86 | writable regulations path for read-only containers, idempotent first-admin bootstrap |
 | Demo | T87–T89 | read-only public demo account (auditor), idempotent demo investigations (never decided automatically), document index picked up by running API/worker without restart |
 | Tide benchmark | T90–T92 | label-free Tide loader without the deposit artefact, owner- and time-separated split, separate artifact and four-way report that never touch the live model |
+| Cross-dataset test | T93–T95 | label-free CHASE-AML view limited to the window, stable account sample, combined model with equal source weights tested on all three datasets |
 
 Later phases append rows here.

@@ -1,14 +1,16 @@
 """Offline XGBoost trainer for the account risk score (SPEC Section 5).
 
-This and ``eval/`` are the only code that reads ground-truth labels. Two sources:
+This and ``eval/`` are the only code that reads ground-truth labels. Three sources:
 
 * ``synthetic`` (default): the seeded generator; several datasets for training, one unseen
   dataset (different seed) for the holdout metrics.
 * ``tide``: the public Tide dataset (``ml/tide.py``). Trains on the first 240 days of 80% of
   account owners, tests on later days of the other 20%, and compares with the live model.
   Writes to its own directory and never touches the live model.
+* ``combined``: synthetic + Tide training data, equally weighted. Compared with the other two
+  models on both held-out sets and on CHASE-AML (``ml/chase.py``), which no model trains on.
 
-Run: ``make train`` or ``make train-tide``.
+Run: ``make train``, ``make train-tide`` or ``make train-combined``.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from argus.config import Settings
 from argus.infrastructure.synthetic import SUSPICIOUS_PATTERNS, generate
 from argus.ml.features import FEATURES, build_features
 from argus.ml.scorer import ModelMetadata, RiskScorer, save_artifact
-from ml import tide
+from ml import chase, tide
 
 PARAMS = {
     "n_estimators": 300,
@@ -45,6 +47,8 @@ PARAMS = {
 WINDOW_DAYS = 60  # same look-back as the synthetic datasets the live model was trained on
 TRAIN_WINDOWS, TEST_WINDOWS = (0, 1, 2, 3), (4, 5)
 TEST_OWNER_SHARE = 0.2
+SYNTHETIC_SEEDS = (1, 2, 3, 4, 5, 6)
+CHASE_LABEL = "Is_suspicious"
 
 
 def dataset(seed: int, n_accounts: int, days: int, s: Settings) -> tuple[pd.DataFrame, pd.Series]:
@@ -101,6 +105,24 @@ def evaluate(y: np.ndarray, p: np.ndarray, top: int = 100) -> dict[str, float]:
         **threshold_metrics(y, p),
     }
     return {k: round(v, 4) for k, v in metrics.items()} | {"test_positives": float(y.sum())}
+
+
+def best_single_feature(x: pd.DataFrame, y: pd.Series) -> tuple[str, float]:
+    """The feature that alone ranks best (either direction) and its ROC AUC.
+
+    A value near 1 means the test set has a shortcut and says little about a model.
+    """
+    truth = y.to_numpy()
+    scores = {f: roc_auc(truth, x[f].to_numpy(dtype=float)) for f in FEATURES}
+    name = max(scores, key=lambda f: max(scores[f], 1 - scores[f]))
+    return name, scores[name]
+
+
+def balanced_weights(y: pd.Series, source: pd.Series) -> np.ndarray:
+    """Row weights giving every source, and both classes within it, the same total weight."""
+    group = pd.Series(source.to_numpy()).astype(str) + "|" + pd.Series(y.to_numpy()).astype(str)
+    size = group.map(group.value_counts()).to_numpy(dtype=float)
+    return np.asarray(len(group) / (group.nunique() * size))
 
 
 def fit(x: pd.DataFrame, y: pd.Series) -> tuple[XGBClassifier, dict[str, object]]:
@@ -188,6 +210,117 @@ def train_tide(directory: Path, out: Path, live: Path) -> dict[str, dict[str, fl
         tide_report(meta, train_rows, results, model.feature_importances_.tolist())
     )
     return results
+
+
+def chase_labels(view: pd.DataFrame) -> pd.Series:
+    """1 for accounts with any suspicious transaction in the period (same rule as Tide)."""
+    return view.groupby("account_id")[CHASE_LABEL].max().astype(int)
+
+
+def chase_dataset(directory: Path, s: Settings) -> tuple[pd.DataFrame, pd.Series]:
+    """CHASE-AML test set: features and labels of sampled accounts over the first 60 days."""
+    view = chase.account_view(directory, WINDOW_DAYS, extra=[CHASE_LABEL])
+    accounts = pd.DataFrame({"account_id": view["account_id"].unique()})
+    feats = build_features(
+        view, accounts, chase.HIGH_RISK, s.structuring_threshold, home_country=chase.HOME
+    )
+    return feats, chase_labels(view).reindex(feats.index)
+
+
+def train_combined(
+    tide_dir: Path, chase_dir: Path, out: Path, live: Path
+) -> dict[str, dict[str, dict[str, float]]]:
+    """Train one model on synthetic + Tide data and compare it with the live and Tide models.
+
+    CHASE-AML is only ever a test set. Returns ``{test set: {model: metrics}}``.
+    """
+    if out.resolve() in (live.resolve(), (live / "tide").resolve()):
+        raise ValueError("--out must differ from the existing model directories")
+    s = Settings(_env_file=None)
+    own = [dataset(seed, 500, WINDOW_DAYS, s) for seed in SYNTHETIC_SEEDS]
+    tide_train, tide_test = tide_split(tide_dataset(tide_dir, s))
+    x = pd.concat([*(f for f, _ in own), tide_train[FEATURES]])
+    y = pd.concat([*(labels for _, labels in own), tide_train["label"]])
+    source = pd.Series(["tide"] * len(x), index=range(len(x)))
+    source.iloc[: sum(len(f) for f, _ in own)] = "synthetic"
+    model = XGBClassifier(**PARAMS)
+    model.fit(x[FEATURES].to_numpy(), y.to_numpy(), sample_weight=balanced_weights(y, source))
+    now = datetime.now(UTC)
+    meta = ModelMetadata(
+        version=now.strftime("%Y%m%d%H%M%S"),
+        trained_at=now.isoformat(),
+        features=FEATURES,
+        n_train=len(x),
+        n_test=len(tide_test),
+        metrics={},
+        params={**PARAMS, "sample_weight": "equal per source and class"},
+        data=f"synthetic seeds {list(SYNTHETIC_SEEDS)} + Tide HI training split",
+    )
+    models = {
+        "live": RiskScorer.load(live),
+        "Tide-only": RiskScorer.load(live / "tide"),
+        "combined": RiskScorer(model, meta),
+    }
+    tests = {
+        "synthetic": dataset(42, 500, WINDOW_DAYS, s),
+        "Tide": (tide_test[FEATURES], tide_test["label"]),
+        "CHASE-AML": chase_dataset(chase_dir, s),
+    }
+    results = {
+        test: {
+            name: evaluate(yt.to_numpy(), scorer.score(xt).to_numpy(dtype=float) / 100)
+            for name, scorer in models.items()
+        }
+        for test, (xt, yt) in tests.items()
+    }
+    meta.metrics = {
+        f"{test}: {k}": v
+        for test, by_model in results.items()
+        for k, v in by_model["combined"].items()
+    }
+    shortcuts = {test: best_single_feature(xt, yt) for test, (xt, yt) in tests.items()}
+    save_artifact(model, meta, out)
+    (out / "report.md").write_text(combined_report(meta, results, shortcuts), newline="\n")
+    return results
+
+
+def combined_report(
+    meta: ModelMetadata,
+    results: dict[str, dict[str, dict[str, float]]],
+    shortcuts: dict[str, tuple[str, float]],
+) -> str:
+    """Markdown report: every model on every test set."""
+    names = list(next(iter(next(iter(results.values())).values())))
+    lines = [
+        "# Combined risk model report (generated by `ml/train.py --source combined`)",
+        "",
+        f"Version {meta.version}. Training data: {meta.data} ({meta.n_train} rows, both sources "
+        "weighted equally). CHASE-AML was never used for training.",
+        "",
+        "| Test set | Model | " + " | ".join(names) + " |",
+        "|---" * (len(names) + 2) + "|",
+        *[
+            f"| {test} | {name} | " + " | ".join(f"{m[k]:g}" for k in names) + " |"
+            for test, by_model in results.items()
+            for name, m in by_model.items()
+        ],
+        "",
+        "Best single feature per test set (ROC AUC of the raw feature; near 0 or 1 means the "
+        "test set can be solved without a model): "
+        + "; ".join(f"{test}: {name} {auc:.3f}" for test, (name, auc) in shortcuts.items())
+        + ".",
+        "",
+        "CHASE-AML test rows: a hash-chosen 5% of accounts over the first 60 days, positive if the "
+        "account sent or received any suspicious transaction (the same rule as Tide).",
+        "",
+        "`prevalence` is the average precision that random guessing would reach. All three "
+        "datasets are synthetic, so these numbers are not evidence of performance on real bank "
+        "data. This model is not used at runtime.",
+        "",
+        "Data credit (CC BY 4.0; changes: converted to per-account features): Tide, "
+        "https://zenodo.org/records/20591329; CHASE-AML, https://zenodo.org/records/24242392.",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def tide_report(
@@ -292,10 +425,11 @@ def train(
 def main() -> None:
     """CLI entry point."""
     ap = argparse.ArgumentParser()
-    ap.add_argument("--source", choices=["synthetic", "tide"], default="synthetic")
-    ap.add_argument("--out", type=Path, help="default: models, or models/tide for tide")
+    ap.add_argument("--source", choices=["synthetic", "tide", "combined"], default="synthetic")
+    ap.add_argument("--out", type=Path, help="default: models, or models/<source>")
     ap.add_argument("--live", type=Path, default=Path("models"), help="model to compare with")
     ap.add_argument("--tide-dir", type=Path, default=Path("data/external/tide"))
+    ap.add_argument("--chase-dir", type=Path, default=Path("data/external/chase"))
     ap.add_argument("--train-seeds", type=int, nargs="+", default=[1, 2, 3, 4, 5, 6])
     ap.add_argument("--test-seed", type=int, default=42)
     ap.add_argument("--accounts", type=int, default=500)
@@ -306,6 +440,14 @@ def main() -> None:
         out = a.out or a.live / "tide"
         for name, metrics in train_tide(a.tide_dir, out, a.live).items():
             print(f"{name}: {metrics}")
+        return
+    if a.source == "combined":
+        tide.download(a.tide_dir)
+        chase.download(a.chase_dir)
+        out = a.out or a.live / "combined"
+        for test, by_model in train_combined(a.tide_dir, a.chase_dir, out, a.live).items():
+            for name, metrics in by_model.items():
+                print(f"{test} | {name}: {metrics}")
         return
     out = a.out or Path("models")
     meta = train(out, a.train_seeds, a.test_seed, a.accounts, a.days)
