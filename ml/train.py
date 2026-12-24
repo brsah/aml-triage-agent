@@ -1,6 +1,6 @@
 """Offline XGBoost trainer for the account risk score (SPEC Section 5).
 
-This and ``eval/`` are the only code that reads ground-truth labels. Three sources:
+This and ``eval/`` are the only code that reads ground-truth labels. Sources:
 
 * ``synthetic`` (default): the seeded generator; several datasets for training, one unseen
   dataset (different seed) for the holdout metrics.
@@ -8,9 +8,12 @@ This and ``eval/`` are the only code that reads ground-truth labels. Three sourc
   account owners, tests on later days of the other 20%, and compares with the live model.
   Writes to its own directory and never touches the live model.
 * ``combined``: synthetic + Tide training data, equally weighted. Compared with the other two
-  models on both held-out sets and on CHASE-AML (``ml/chase.py``), which no model trains on.
+  models on both held-out sets and on CHASE-AML (``ml/chase.py``), which no saved model trains on.
+* ``relative``: experiment comparing the live (absolute) features with relative ones
+  (``ml/relative.py``) by training on two datasets and testing on the third. Report only.
 
-Run: ``make train``, ``make train-tide`` or ``make train-combined``.
+Run: ``make train``, ``make train-tide``, ``make train-combined`` or
+``make train-relative``.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ from argus.infrastructure.synthetic import SUSPICIOUS_PATTERNS, generate
 from argus.ml.features import FEATURES, build_features
 from argus.ml.scorer import ModelMetadata, RiskScorer, save_artifact
 from ml import chase, tide
+from ml.relative import RELATIVE, history, relative_features
 
 PARAMS = {
     "n_estimators": 300,
@@ -57,6 +61,7 @@ def dataset(seed: int, n_accounts: int, days: int, s: Settings) -> tuple[pd.Data
     feats = build_features(
         data.transactions, data.accounts, s.high_risk_countries, s.structuring_threshold
     )
+    feats = feats.join(history(data.transactions))
     labels = data.labels
     suspicious = set(labels.loc[labels["pattern"].isin(SUSPICIOUS_PATTERNS), "account_id"])
     y = pd.Series([int(a in suspicious) for a in feats.index], index=feats.index, name="label")
@@ -156,7 +161,7 @@ def tide_dataset(directory: Path, s: Settings) -> pd.DataFrame:
         active = accounts[accounts["account_id"].isin(view["account_id"].unique())]
         feats = build_features(
             view, active, tide.HIGH_RISK, s.structuring_threshold, home_country=tide.HOME
-        )
+        ).join(history(view))
         flagged = set(view.loc[illicit.to_numpy(dtype=bool)[view["row"]], "account_id"])
         parts.append(
             feats.assign(
@@ -223,7 +228,7 @@ def chase_dataset(directory: Path, s: Settings) -> tuple[pd.DataFrame, pd.Series
     accounts = pd.DataFrame({"account_id": view["account_id"].unique()})
     feats = build_features(
         view, accounts, chase.HIGH_RISK, s.structuring_threshold, home_country=chase.HOME
-    )
+    ).join(history(view))
     return feats, chase_labels(view).reindex(feats.index)
 
 
@@ -316,6 +321,118 @@ def combined_report(
         "`prevalence` is the average precision that random guessing would reach. All three "
         "datasets are synthetic, so these numbers are not evidence of performance on real bank "
         "data. This model is not used at runtime.",
+        "",
+        "Data credit (CC BY 4.0; changes: converted to per-account features): Tide, "
+        "https://zenodo.org/records/20591329; CHASE-AML, https://zenodo.org/records/24242392.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def with_relative(x: pd.DataFrame, y: pd.Series, population: pd.Series) -> pd.DataFrame:
+    """Absolute and relative features plus ``label`` in one table."""
+    extra = relative_features(x, population).drop(columns=FEATURES, errors="ignore")
+    columns = {str(name): extra[name].to_numpy() for name in extra}
+    return x[FEATURES].assign(**columns, label=y.to_numpy())
+
+
+Folds = dict[str, dict[str, dict[str, dict[str, float]]]]
+
+
+def leave_one_out(sources: dict[str, tuple[pd.DataFrame, pd.DataFrame]]) -> Folds:
+    """Train on all sources but one, for each feature set, and test on every source.
+
+    ``sources`` maps a name to (training rows, test rows). Returns
+    ``{held-out source: {feature set: {tested source: metrics}}}``.
+    """
+    results: Folds = {}
+    for held in sources:
+        seen = {name: pair[0] for name, pair in sources.items() if name != held}
+        rows = pd.concat(seen.values(), ignore_index=True)
+        origin = pd.Series([name for name, frame in seen.items() for _ in range(len(frame))])
+        weights = balanced_weights(rows["label"], origin)
+        results[held] = {}
+        for kind, columns in (("absolute", FEATURES), ("relative", RELATIVE)):
+            model = XGBClassifier(**PARAMS)
+            model.fit(rows[columns].to_numpy(), rows["label"].to_numpy(), sample_weight=weights)
+            results[held][kind] = {
+                name: evaluate(
+                    test["label"].to_numpy(), model.predict_proba(test[columns].to_numpy())[:, 1]
+                )
+                for name, (_, test) in sources.items()
+            }
+    return results
+
+
+def relative_experiment(tide_dir: Path, chase_dir: Path, out: Path) -> Folds:
+    """Compare absolute and relative features across datasets; writes ``out/report.md`` only."""
+    s = Settings(_env_file=None)
+
+    def synthetic(seeds: tuple[int, ...]) -> pd.DataFrame:
+        frames = []
+        for seed in seeds:
+            x, y = dataset(seed, 500, WINDOW_DAYS, s)
+            frames.append(with_relative(x, y, pd.Series(seed, index=x.index)))
+        return pd.concat(frames)
+
+    everyone = tide_dataset(tide_dir, s)
+    ranked = with_relative(everyone, everyone["label"], everyone["window"])
+    ranked = ranked.assign(window=everyone["window"].to_numpy(), owner=everyone["owner"].to_numpy())
+    chase_x, chase_y = chase_dataset(chase_dir, s)
+    chase_rows = with_relative(chase_x, chase_y, pd.Series(0, index=chase_x.index))
+    results = leave_one_out(
+        {
+            "synthetic": (synthetic(SYNTHETIC_SEEDS), synthetic((42,))),
+            "Tide": tide_split(ranked),
+            "CHASE-AML": (chase_rows, chase_rows),
+        }
+    )
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "report.md").write_text(relative_report(results), newline="\n")
+    return results
+
+
+def relative_report(results: Folds) -> str:
+    """Markdown report: the unseen-dataset table first, then the datasets trained on."""
+
+    def row(first: str, kind: str, m: dict[str, float]) -> str:
+        keys = ("roc_auc", "average_precision", "prevalence", "precision_top_100")
+        return f"| {first} | {kind} | " + " | ".join(f"{m[k]:g}" for k in keys) + " |"
+
+    head = "| {} | Features | roc_auc | average_precision | prevalence | precision_top_100 |"
+    unseen = [
+        row(held, kind, tests[held])
+        for held, kinds in results.items()
+        for kind, tests in kinds.items()
+    ]
+    seen = [
+        row(f"{name} (model without {held})", kind, tests[name])
+        for held, kinds in results.items()
+        for name in results
+        if name not in (held, "CHASE-AML")
+        for kind, tests in kinds.items()
+    ]
+    lines = [
+        "# Relative-feature experiment (generated by `ml/train.py --source relative`)",
+        "",
+        "Each model is trained on two datasets (equal weight) and tested on the third. "
+        "`absolute` are the live model's features; `relative` are from `ml/relative.py`. Same "
+        "model settings for all. No model is saved.",
+        "",
+        "## Unseen dataset",
+        "",
+        head.format("Tested on (never trained on)"),
+        "|---|---|---|---|---|---|",
+        *unseen,
+        "",
+        "## Datasets trained on (held-out rows)",
+        "",
+        head.format("Tested on"),
+        "|---|---|---|---|---|---|",
+        *seen,
+        "",
+        "CHASE-AML has no separate held-out rows, so it is listed only as an unseen dataset. "
+        "`prevalence` is the average precision of random guessing. All datasets are synthetic: "
+        "these numbers are not evidence of performance on real bank data.",
         "",
         "Data credit (CC BY 4.0; changes: converted to per-account features): Tide, "
         "https://zenodo.org/records/20591329; CHASE-AML, https://zenodo.org/records/24242392.",
@@ -425,7 +542,9 @@ def train(
 def main() -> None:
     """CLI entry point."""
     ap = argparse.ArgumentParser()
-    ap.add_argument("--source", choices=["synthetic", "tide", "combined"], default="synthetic")
+    ap.add_argument(
+        "--source", choices=["synthetic", "tide", "combined", "relative"], default="synthetic"
+    )
     ap.add_argument("--out", type=Path, help="default: models, or models/<source>")
     ap.add_argument("--live", type=Path, default=Path("models"), help="model to compare with")
     ap.add_argument("--tide-dir", type=Path, default=Path("data/external/tide"))
@@ -441,9 +560,13 @@ def main() -> None:
         for name, metrics in train_tide(a.tide_dir, out, a.live).items():
             print(f"{name}: {metrics}")
         return
-    if a.source == "combined":
+    if a.source in ("combined", "relative"):
         tide.download(a.tide_dir)
         chase.download(a.chase_dir)
+    if a.source == "relative":
+        relative_experiment(a.tide_dir, a.chase_dir, a.out or a.live / "relative")
+        return
+    if a.source == "combined":
         out = a.out or a.live / "combined"
         for test, by_model in train_combined(a.tide_dir, a.chase_dir, out, a.live).items():
             for name, metrics in by_model.items():

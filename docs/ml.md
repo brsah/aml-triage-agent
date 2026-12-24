@@ -82,3 +82,27 @@ model here generalises and the live model stays in place.
 - **CHASE-AML is an easy test in itself**: the number of counterparties alone separates its
   classes almost perfectly (see "Best single feature" in the report). A high score on it would
   prove little, but failing it does show that a model does not transfer.
+
+## Experiment: relative features
+
+`make train-relative` compares the live features (absolute amounts and counts) with relative
+ones (`ml/relative.py`): percentile among peers in the same dataset and period, scale-free
+ratios, and busiest week against average week. Each model trains on two datasets and is tested
+on the third. From `models/relative/report.md` (real run):
+
+| Unseen dataset | ROC AUC, absolute | ROC AUC, relative | AP, absolute | AP, relative | AP, guessing |
+|---|---|---|---|---|---|
+| Synthetic (ours) | 0.5704 | 0.9082 | 0.2035 | 0.3682 | 0.06 |
+| Tide | 0.6047 | 0.7112 | 0.1254 | 0.1773 | 0.0928 |
+| CHASE-AML | 0.0709 | 0.9896 | 0.1202 | 0.9356 | 0.2154 |
+
+Relative features transfer better to every unseen dataset and do not lose accuracy on the
+datasets trained on. They are **not used at runtime yet**. Caveats:
+
+- The CHASE-AML gain is flattering: one feature nearly solves that dataset, and the experiment
+  was designed after inspecting it. Tide is the harder and more informative test, and the gain
+  there is modest.
+- Percentiles depend on the group being scored, so an account's score can change when its
+  peers change, and a small or unusual customer base gives unreliable ranks.
+- All three datasets are synthetic. Validate on labelled analyst dispositions before relying on
+  any score.

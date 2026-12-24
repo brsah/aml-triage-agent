@@ -115,7 +115,9 @@ behavior. Model: XGBoost. Output: 0–100 risk score, stored in the database.
 Benchmark: `ml/train.py --source tide` trains on Tide (`ml/tide.py`, a label-free loader) with
 owners and time periods kept apart between training and test, and reports the live and Tide
 models on both Tide and synthetic data. `--source combined` trains on both and tests all three
-models on CHASE-AML (`ml/chase.py`), which no model trains on.
+models on CHASE-AML (`ml/chase.py`), which no saved model trains on. `--source relative` is an
+experiment comparing the live features with relative ones (`ml/relative.py`) by training on two
+datasets and testing on the third; it saves a report, not a model.
 
 ## 6. Agentic investigation workflow (LangGraph)
 Nodes: 1 Load Alert · 2 Gather Customer History · 3 Retrieve Related Transactions · 4 Search
@@ -213,5 +215,6 @@ ml/  eval/  tests/  terraform/  docker/  frontend/  docs/
 | Demo | T87–T89 | read-only public demo account (auditor), idempotent demo investigations (never decided automatically), document index picked up by running API/worker without restart |
 | Tide benchmark | T90–T92 | label-free Tide loader without the deposit artefact, owner- and time-separated split, separate artifact and four-way report that never touch the live model |
 | Cross-dataset test | T93–T95 | label-free CHASE-AML view limited to the window, stable account sample, combined model with equal source weights tested on all three datasets |
+| Relative features | T96–T97 | scale-independent features ranked within one population, leave-one-dataset-out comparison that never trains on the held-out source |
 
 Later phases append rows here.

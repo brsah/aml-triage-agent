@@ -1,8 +1,9 @@
 """Load the public CHASE-AML dataset as a label-free account view, for testing only.
 
 CHASE-AML (https://zenodo.org/records/24242392, CC BY 4.0) is synthetic and comes from a
-different generator than Tide and Argus' own data, so no model is ever trained on it. The
-loader never names the label column; ``ml/train.py`` asks for it through ``extra``.
+different generator than Tide and Argus' own data. No saved model is trained on it; only the
+throw-away models of the relative-feature experiment are. The loader never names the label
+column; ``ml/train.py`` asks for it through ``extra``.
 
 The file has 33M rows (4 GB uncompressed). It is streamed in chunks and only a hash-chosen
 sample of accounts is kept. Each sampled account keeps *all* its transactions in the period,
