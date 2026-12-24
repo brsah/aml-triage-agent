@@ -1,15 +1,20 @@
 """Offline XGBoost trainer for the account risk score (SPEC Section 5).
 
-This and ``eval/`` are the only code that reads ground-truth labels. Training data is the
-seeded synthetic generator: several datasets for training, one unseen dataset (different
-seed) for the holdout metrics written into the model metadata and ``models/report.md``.
+This and ``eval/`` are the only code that reads ground-truth labels. Two sources:
 
-Run: ``make train`` (or ``uv run python -m ml.train --out models``).
+* ``synthetic`` (default): the seeded generator; several datasets for training, one unseen
+  dataset (different seed) for the holdout metrics.
+* ``tide``: the public Tide dataset (``ml/tide.py``). Trains on the first 240 days of 80% of
+  account owners, tests on later days of the other 20%, and compares with the live model.
+  Writes to its own directory and never touches the live model.
+
+Run: ``make train`` or ``make train-tide``.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,7 +25,8 @@ from xgboost import XGBClassifier
 from argus.config import Settings
 from argus.infrastructure.synthetic import SUSPICIOUS_PATTERNS, generate
 from argus.ml.features import FEATURES, build_features
-from argus.ml.scorer import ModelMetadata, save_artifact
+from argus.ml.scorer import ModelMetadata, RiskScorer, save_artifact
+from ml import tide
 
 PARAMS = {
     "n_estimators": 300,
@@ -34,6 +40,11 @@ PARAMS = {
     "random_state": 7,
     "n_jobs": 4,
 }
+
+
+WINDOW_DAYS = 60  # same look-back as the synthetic datasets the live model was trained on
+TRAIN_WINDOWS, TEST_WINDOWS = (0, 1, 2, 3), (4, 5)
+TEST_OWNER_SHARE = 0.2
 
 
 def dataset(seed: int, n_accounts: int, days: int, s: Settings) -> tuple[pd.DataFrame, pd.Series]:
@@ -79,6 +90,144 @@ def threshold_metrics(y: np.ndarray, p: np.ndarray, cut: float = 0.5) -> dict[st
     }
 
 
+def evaluate(y: np.ndarray, p: np.ndarray, top: int = 100) -> dict[str, float]:
+    """Ranking and threshold metrics; ``prevalence`` is the average precision of guessing."""
+    best = np.argsort(-p, kind="stable")[:top]
+    metrics = {
+        "roc_auc": roc_auc(y, p),
+        "average_precision": average_precision(y, p),
+        "prevalence": float(y.mean()),
+        f"precision_top_{top}": float(y[best].mean()),
+        **threshold_metrics(y, p),
+    }
+    return {k: round(v, 4) for k, v in metrics.items()} | {"test_positives": float(y.sum())}
+
+
+def fit(x: pd.DataFrame, y: pd.Series) -> tuple[XGBClassifier, dict[str, object]]:
+    """Fit the class-weighted classifier; returns it with the parameters used."""
+    pos = max(int(y.sum()), 1)
+    params = {**PARAMS, "scale_pos_weight": round((len(y) - pos) / pos, 3)}
+    model = XGBClassifier(**params)
+    model.fit(x[FEATURES].to_numpy(), y.to_numpy())
+    return model, params
+
+
+def held_out(owners: pd.Series, share: float = TEST_OWNER_SHARE) -> pd.Series:
+    """True for the stable, hash-chosen ``share`` of owners kept out of training."""
+    buckets = owners.map(lambda o: int(hashlib.sha256(str(o).encode()).hexdigest()[:8], 16))
+    return buckets % 1000 < share * 1000
+
+
+def tide_dataset(directory: Path, s: Settings) -> pd.DataFrame:
+    """One row per (account, 60-day window): FEATURES plus ``label``, ``window``, ``owner``.
+
+    The label is 1 if the account sent or received a suspicious transaction in that window.
+    Accounts without activity in a window are left out.
+    """
+    accounts, txns = tide.load_accounts(directory), tide.load_transactions(directory)
+    illicit = pd.read_csv(directory / tide.TRANSACTIONS, usecols=["is_fraudulent"])["is_fraudulent"]
+    owners = accounts.set_index("account_id")["owner"]
+    age = (txns["timestamp"] - txns["timestamp"].min().normalize()).dt.days
+    parts = []
+    for window in (*TRAIN_WINDOWS, *TEST_WINDOWS):
+        view = tide.account_view(txns[age // WINDOW_DAYS == window], accounts, directory)
+        active = accounts[accounts["account_id"].isin(view["account_id"].unique())]
+        feats = build_features(
+            view, active, tide.HIGH_RISK, s.structuring_threshold, home_country=tide.HOME
+        )
+        flagged = set(view.loc[illicit.to_numpy(dtype=bool)[view["row"]], "account_id"])
+        parts.append(
+            feats.assign(
+                label=feats.index.isin(flagged).astype(int),
+                window=window,
+                owner=owners.reindex(feats.index),
+            )
+        )
+    return pd.concat(parts)
+
+
+def tide_split(data: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Train on early windows; test on later windows of owners never seen in training."""
+    test_owner = held_out(data["owner"])
+    train_rows = data["window"].isin(TRAIN_WINDOWS) & ~test_owner
+    return data[train_rows], data[data["window"].isin(TEST_WINDOWS) & test_owner]
+
+
+def train_tide(directory: Path, out: Path, live: Path) -> dict[str, dict[str, float]]:
+    """Train on Tide, compare with the ``live`` model on Tide and synthetic data, and write
+    the new artifact plus ``report.md`` to ``out``. Returns the metrics of each comparison."""
+    if out.resolve() == live.resolve():
+        raise ValueError("--out must differ from the live model directory")
+    s = Settings(_env_file=None)
+    train_rows, test_rows = tide_split(tide_dataset(directory, s))
+    model, params = fit(train_rows, train_rows["label"])
+    x_syn, y_syn = dataset(42, 500, 60, s)
+    current = RiskScorer.load(live)
+    results: dict[str, dict[str, float]] = {}
+    for data_name, x, y in (("Tide", test_rows, test_rows["label"]), ("synthetic", x_syn, y_syn)):
+        truth = y.to_numpy()
+        results[f"live model on {data_name}"] = evaluate(
+            truth, current.score(x).to_numpy(dtype=float) / 100
+        )
+        proba = model.predict_proba(x[FEATURES].to_numpy())[:, 1]
+        results[f"Tide model on {data_name}"] = evaluate(truth, proba)
+    now = datetime.now(UTC)
+    meta = ModelMetadata(
+        version=now.strftime("%Y%m%d%H%M%S"),
+        trained_at=now.isoformat(),
+        features=FEATURES,
+        n_train=len(train_rows),
+        n_test=len(test_rows),
+        metrics=results["Tide model on Tide"],
+        params=params,
+        data="Tide HI (zenodo.org/records/20591329, CC BY 4.0); 60-day account windows, "
+        "train days 0-239 of 80% of owners, test days 240-359 of the other 20%",
+    )
+    save_artifact(model, meta, out)
+    (out / "report.md").write_text(
+        tide_report(meta, train_rows, results, model.feature_importances_.tolist())
+    )
+    return results
+
+
+def tide_report(
+    meta: ModelMetadata,
+    train_rows: pd.DataFrame,
+    results: dict[str, dict[str, float]],
+    importance: list[float],
+) -> str:
+    """Markdown report comparing both models on both test sets."""
+    names = list(next(iter(results.values())))
+    ranked = sorted(zip(FEATURES, importance, strict=True), key=lambda kv: -kv[1])
+    lines = [
+        "# Tide risk model report (generated by `ml/train.py --source tide`)",
+        "",
+        f"Version {meta.version}. Data: {meta.data}.",
+        "",
+        f"Training rows: {meta.n_train} account windows, {int(train_rows['label'].sum())} "
+        f"positive. Test rows: {meta.n_test}.",
+        "",
+        "| Comparison | " + " | ".join(names) + " |",
+        "|---" * (len(names) + 1) + "|",
+        *[
+            f"| {name} | " + " | ".join(f"{m[k]:g}" for k in names) + " |"
+            for name, m in results.items()
+        ],
+        "",
+        "`prevalence` is the average precision that random guessing would reach. Tide is "
+        "synthetic, so these numbers are not evidence of performance on real bank data. This "
+        "model is not used at runtime.",
+        "",
+        "Feature importance (gain-based, top 10):",
+        "",
+        *[f"- {name}: {weight:.3f}" for name, weight in ranked[:10]],
+        "",
+        "Data credit: Tide AML dataset, https://zenodo.org/records/20591329, CC BY 4.0. "
+        "Changes: converted to per-account features.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def train(
     out: Path,
     train_seeds: list[int],
@@ -92,10 +241,7 @@ def train(
     x_train = pd.concat([f for f, _ in parts])
     y_train = pd.concat([y for _, y in parts])
     x_test, y_test = dataset(test_seed, n_accounts, days, s)
-    pos = max(int(y_train.sum()), 1)
-    params = {**PARAMS, "scale_pos_weight": round((len(y_train) - pos) / pos, 3)}
-    model = XGBClassifier(**params)
-    model.fit(x_train[FEATURES].to_numpy(), y_train.to_numpy())
+    model, params = fit(x_train, y_train)
     proba = model.predict_proba(x_test[FEATURES].to_numpy())[:, 1]
     yt = y_test.to_numpy()
     metrics = {
@@ -146,14 +292,24 @@ def train(
 def main() -> None:
     """CLI entry point."""
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", type=Path, default=Path("models"))
+    ap.add_argument("--source", choices=["synthetic", "tide"], default="synthetic")
+    ap.add_argument("--out", type=Path, help="default: models, or models/tide for tide")
+    ap.add_argument("--live", type=Path, default=Path("models"), help="model to compare with")
+    ap.add_argument("--tide-dir", type=Path, default=Path("data/external/tide"))
     ap.add_argument("--train-seeds", type=int, nargs="+", default=[1, 2, 3, 4, 5, 6])
     ap.add_argument("--test-seed", type=int, default=42)
     ap.add_argument("--accounts", type=int, default=500)
     ap.add_argument("--days", type=int, default=60)
     a = ap.parse_args()
-    meta = train(a.out, a.train_seeds, a.test_seed, a.accounts, a.days)
-    print(f"wrote {a.out} (version {meta.version}): {meta.metrics}")
+    if a.source == "tide":
+        tide.download(a.tide_dir)
+        out = a.out or a.live / "tide"
+        for name, metrics in train_tide(a.tide_dir, out, a.live).items():
+            print(f"{name}: {metrics}")
+        return
+    out = a.out or Path("models")
+    meta = train(out, a.train_seeds, a.test_seed, a.accounts, a.days)
+    print(f"wrote {out} (version {meta.version}): {meta.metrics}")
 
 
 if __name__ == "__main__":
