@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { useAuth } from "../auth";
-import { ErrorBox, Loading, SeverityBadge, StatusBadge, fmtMoney } from "../components/ui";
+import { ErrorBox, Loading, PageHead, SeverityBadge, StatusBadge, fmtMoney, words } from "../components/ui";
 
 const STATUSES = ["", "open", "investigating", "awaiting_approval", "pending_information", "approved", "rejected", "escalated"];
 
@@ -31,32 +31,33 @@ export function AlertsPage() {
 
   return (
     <div className="stack">
-      <h1>Alerts</h1>
-      <div className="row">
-        <label>
-          Status{" "}
-          <select value={status} onChange={(e) => setStatus(e.target.value)}>
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s || "all"}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Severity{" "}
-          <select value={severity} onChange={(e) => setSeverity(e.target.value)}>
-            <option value="">all</option>
-            <option value="high">high</option>
-            <option value="medium">medium</option>
-            <option value="low">low</option>
-          </select>
-        </label>
+      <PageHead title="Alerts" note="Raised by detection rules. Each one can be investigated.">
         {can("alerts:generate") && (
           <button className="primary" onClick={() => generate.mutate()} disabled={generate.isPending}>
             {generate.isPending ? "Running rules…" : "Run detection rules"}
           </button>
         )}
+      </PageHead>
+      <div className="filters">
+        <label className="field">
+          Status
+          <select value={status} onChange={(e) => setStatus(e.target.value)}>
+            {STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {s ? words(s) : "All"}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          Severity
+          <select value={severity} onChange={(e) => setSeverity(e.target.value)}>
+            <option value="">All</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+        </label>
         {generate.isSuccess && <span className="ok">{generate.data.created.length} new alert(s)</span>}
       </div>
       {generate.isError && <ErrorBox error={generate.error} />}
@@ -66,7 +67,7 @@ export function AlertsPage() {
       ) : alerts.isError ? (
         <ErrorBox error={alerts.error} />
       ) : (
-        <div className="card">
+        <div className="card table-card">
           <table>
             <thead>
               <tr>
@@ -82,12 +83,12 @@ export function AlertsPage() {
             <tbody>
               {alerts.data.map((a) => (
                 <tr key={a.alert_id}>
-                  <td>
+                  <td className="wide">
                     <code>{a.alert_id}</code>
-                    <div className="muted" style={{ fontSize: "0.8rem" }}>{a.hits[0]?.explanation}</div>
+                    <div className="muted small">{a.hits[0]?.explanation}</div>
                   </td>
-                  <td>{a.account_id}</td>
-                  <td>{a.rule_ids.join(", ")}</td>
+                  <td className="nowrap">{a.account_id}</td>
+                  <td>{a.rule_ids.map(words).join(", ")}</td>
                   <td>
                     <SeverityBadge severity={a.severity} />
                   </td>

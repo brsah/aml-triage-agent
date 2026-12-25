@@ -44,6 +44,7 @@ from argus.application.analytics import DashboardMetrics, Trends, dashboard, tre
 from argus.application.usecases import (
     CONFIGURABLE,
     FINAL_STATUSES,
+    audit_for_demo,
     effective_settings,
     generate_alerts_usecase,
     ingest_usecase,
@@ -349,13 +350,19 @@ def _platform_routes(app: FastAPI) -> None:
     @app.get("/audit", tags=["audit"])
     def audit_log(
         platform: PlatformDep,
-        _: Annotated[UserAccount, AUDIT],
+        user: Annotated[UserAccount, AUDIT],
         activity: Annotated[str | None, Query(max_length=64)] = None,
         actor: Annotated[str | None, Query(max_length=200)] = None,
         limit: Annotated[int, Query(ge=1, le=1000)] = 200,
     ) -> list[AuditEvent]:
-        """Immutable audit trail (auditor/admin)."""
-        return platform.audit.recent(limit, activity, actor)
+        """Immutable audit trail (auditor/admin). The demo account gets it without visitors'
+        addresses and login names."""
+        demo = platform.settings.demo_username
+        if not demo or user.username != demo:
+            return platform.audit.recent(limit, activity, actor)
+        # Filter by actor after hiding names, so the filter cannot confirm a hidden one.
+        events = audit_for_demo(platform.audit.recent(1000, activity), demo)
+        return [e for e in events if actor is None or e.actor == actor][:limit]
 
     @app.get("/config", tags=["config"])
     def get_config(platform: PlatformDep, _: AuthorizedUser) -> dict[str, Any]:

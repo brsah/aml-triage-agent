@@ -14,9 +14,9 @@ import {
 } from "recharts";
 
 import { useAuth } from "../auth";
-import { ChartCard, ErrorBox, Loading, StatTile, fmtPct } from "../components/ui";
+import { ChartCard, ErrorBox, Loading, PageHead, StatTile, fmtPct } from "../components/ui";
 
-const axis = { stroke: "var(--text-secondary)", fontSize: 12 };
+const axis = { fill: "var(--text-secondary)", fontSize: 13 };
 const shortDay = (d: string) => d.slice(5);
 const line = { strokeWidth: 2, dot: false, activeDot: { r: 4 }, isAnimationActive: false, connectNulls: true };
 
@@ -33,17 +33,16 @@ export function AnalyticsPage() {
 
   return (
     <div className="stack">
-      <div className="row">
-        <h1 style={{ margin: 0 }}>Analytics</h1>
-        <label>
-          Range{" "}
+      <PageHead title="Analytics" note="Trends in alerts, risk and human decisions.">
+        <label className="field">
+          Range
           <select value={days} onChange={(e) => setDays(Number(e.target.value))}>
-            <option value={7}>last 7 days</option>
-            <option value={30}>last 30 days</option>
-            <option value={90}>last 90 days</option>
+            <option value={7}>Last 7 days</option>
+            <option value={30}>Last 30 days</option>
+            <option value={90}>Last 90 days</option>
           </select>
         </label>
-      </div>
+      </PageHead>
       <div className="grid tiles">
         <StatTile label="Model agreement" value={fmtPct(dash.data.model_agreement_rate)} hint="approve ÷ (approve + reject)" />
         <StatTile label="Verified assessments" value={fmtPct(dash.data.verified_rate)} />

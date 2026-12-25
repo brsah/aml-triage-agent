@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
 import { useAuth } from "../auth";
-import { ErrorBox } from "../components/ui";
+import { ErrorBox, PageHead, words } from "../components/ui";
 
 export function EvidencePage() {
   const { api } = useAuth();
@@ -17,9 +17,11 @@ export function EvidencePage() {
 
   return (
     <div className="stack">
-      <h1>Evidence Explorer</h1>
-      <p className="muted">Semantic search (pgvector) over indexed regulations and internal policies — the same retrieval the agent uses.</p>
-      <form className="row" onSubmit={submit} role="search">
+      <PageHead
+        title="Evidence Explorer"
+        note="Semantic search (pgvector) over indexed regulations and internal policies: the same retrieval the agent uses."
+      />
+      <form className="card row" onSubmit={submit} role="search">
         <input
           aria-label="Search query"
           placeholder="e.g. funnel account red flags"
@@ -27,12 +29,12 @@ export function EvidencePage() {
           onChange={(e) => setQ(e.target.value)}
           minLength={3}
           maxLength={500}
-          style={{ flex: 1, minWidth: 280 }}
+          style={{ flex: 1, minWidth: 220 }}
         />
         <select aria-label="Document type" value={docType} onChange={(e) => setDocType(e.target.value)}>
-          <option value="">all documents</option>
-          <option value="regulation">regulations</option>
-          <option value="policy">internal policies</option>
+          <option value="">All documents</option>
+          <option value="regulation">Regulations</option>
+          <option value="policy">Internal policies</option>
         </select>
         <button className="primary" type="submit" disabled={search.isPending}>
           Search
@@ -45,7 +47,7 @@ export function EvidencePage() {
           <div className="row">
             <strong>{c.doc}</strong>
             <span className="muted">page {c.page}</span>
-            <span className="badge">{c.doc_type}</span>
+            <span className="badge">{words(c.doc_type)}</span>
             <span className="muted">similarity {c.score.toFixed(3)}</span>
             <code className="muted">
               {c.doc}:{c.page}:{c.chunk_id}

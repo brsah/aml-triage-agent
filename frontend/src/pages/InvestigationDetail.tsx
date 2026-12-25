@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router-dom";
 
 import type { ApprovalAction, Investigation } from "../api";
 import { useAuth } from "../auth";
-import { ErrorBox, Loading, SeverityBadge, StatusBadge, fmtDate, fmtPct } from "../components/ui";
+import { ErrorBox, Loading, PageHead, SeverityBadge, StatusBadge, fmtDate, fmtPct, words } from "../components/ui";
 
 // Mirrors argus.domain.models.APPROVAL_STATUS.
 const DECISION_STATUS: Record<ApprovalAction, string> = {
@@ -48,14 +48,14 @@ function DecisionForm({ inv }: { inv: Investigation }) {
       }}
     >
       <h2>Your decision</h2>
-      <fieldset style={{ border: "none", padding: 0 }}>
+      <fieldset style={{ border: "none", padding: 0, margin: 0 }}>
         {ACTIONS.map((a) => (
-          <label key={a.value} style={{ display: "block" }}>
+          <label key={a.value} className="choice">
             <input type="radio" name="action" value={a.value} checked={action === a.value} onChange={() => setAction(a.value)} /> {a.label}
           </label>
         ))}
       </fieldset>
-      <label>
+      <label className="field">
         Note (kept in the audit trail)
         <textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={4000} rows={3} style={{ width: "100%" }} />
       </label>
@@ -83,15 +83,22 @@ export function InvestigationDetailPage() {
 
   return (
     <div className="stack">
-      <div className="row">
-        <h1 style={{ margin: 0 }}>Investigation {inv.investigation_id}</h1>
-        <StatusBadge status={inv.status} />
-        {result && <StatusBadge status={result.status} />}
-      </div>
-      <p className="muted">
-        Alert <code>{inv.alert_id}</code> · started by {inv.started_by} on {fmtDate(inv.created_at)} ·{" "}
-        <Link to="/investigations">all investigations</Link>
+      <p>
+        <Link to="/investigations">← All investigations</Link>
       </p>
+      <PageHead
+        title={<>Investigation {inv.investigation_id}</>}
+        note={
+          <>
+            Alert <code>{inv.alert_id}</code>, started by {inv.started_by} on {fmtDate(inv.created_at)}
+          </>
+        }
+      >
+        <div className="row">
+          <StatusBadge status={inv.status} />
+          {result && <StatusBadge status={result.status} />}
+        </div>
+      </PageHead>
       {inv.status === "running" && <p>The agent is gathering evidence… this page refreshes automatically.</p>}
       {inv.status === "failed" && <p className="error">The investigation failed; the alert was reopened. See the audit log.</p>}
 
@@ -104,21 +111,31 @@ export function InvestigationDetailPage() {
           )}
           <section className="card stack" aria-label="Recommendation">
             <h2>Summary</h2>
-            <p>{report.summary}</p>
-            <div className="row">
-              <span>
-                Recommendation: <strong>{report.recommendation ?? "none"}</strong>
-              </span>
-              <span>Confidence: {fmtPct(report.confidence_score)}</span>
-              <span>
-                Deterministic risk: <SeverityBadge severity={report.risk_assessment.level} /> {report.risk_assessment.score}/100
-              </span>
+            <p className="summary">{report.summary}</p>
+            <dl className="facts">
+              <div>
+                <dt>Recommendation</dt>
+                <dd>{report.recommendation ? words(report.recommendation) : "None"}</dd>
+              </div>
+              <div>
+                <dt>Confidence</dt>
+                <dd>{fmtPct(report.confidence_score)}</dd>
+              </div>
+              <div>
+                <dt>Deterministic risk</dt>
+                <dd>
+                  <SeverityBadge severity={report.risk_assessment.level} /> {report.risk_assessment.score}/100
+                </dd>
+              </div>
               {report.llm_risk_level && (
-                <span>
-                  LLM risk: <SeverityBadge severity={report.llm_risk_level} />
-                </span>
+                <div>
+                  <dt>LLM risk</dt>
+                  <dd>
+                    <SeverityBadge severity={report.llm_risk_level} />
+                  </dd>
+                </div>
               )}
-            </div>
+            </dl>
           </section>
           <section className="card" aria-label="Risk factors">
             <h2>Risk factors (computed in code)</h2>
@@ -159,7 +176,7 @@ export function InvestigationDetailPage() {
             {report.regulation_citations.length === 0 && <p className="muted">No sources cited.</p>}
             {report.regulation_citations.map((c) => (
               <div key={c.citation}>
-                <strong>{c.doc}</strong> p.{c.page} <span className="badge">{c.doc_type}</span> <code>{c.citation}</code>
+                <strong>{c.doc}</strong> p.{c.page} <span className="badge">{words(c.doc_type)}</span> <code>{c.citation}</code>
                 <pre className="excerpt">{c.excerpt}</pre>
               </div>
             ))}
