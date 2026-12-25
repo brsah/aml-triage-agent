@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 
 import type { Role } from "../api";
 import { useAuth } from "../auth";
-import { ErrorBox, Loading, fmtDate } from "../components/ui";
+import { ErrorBox, Loading, PageHead, fmtDate, words } from "../components/ui";
 
 function ConfigSection() {
   const { api, can } = useAuth();
@@ -141,8 +141,8 @@ function UsersSection() {
             {users.data.map((u) => (
               <tr key={u.username}>
                 <td>{u.username}</td>
-                <td>{u.role}</td>
-                <td>{u.is_active ? "active" : "disabled"}</td>
+                <td>{words(u.role)}</td>
+                <td>{u.is_active ? "Active" : "Disabled"}</td>
               </tr>
             ))}
           </tbody>
@@ -169,7 +169,7 @@ function AuditSection() {
   const { api } = useAuth();
   const audit = useQuery({ queryKey: ["audit"], queryFn: () => api.audit(200) });
   return (
-    <section className="card" aria-label="Audit trail">
+    <section className="card" aria-label="Audit trail" style={{ overflowX: "auto" }}>
       <h2>Audit trail (append-only)</h2>
       {audit.isPending ? (
         <Loading />
@@ -194,7 +194,7 @@ function AuditSection() {
                 <td>{e.actor}</td>
                 <td>{e.activity}</td>
                 <td>
-                  <code style={{ fontSize: "0.8rem" }}>{JSON.stringify(e.details)}</code>
+                  <code className="small" style={{ overflowWrap: "anywhere" }}>{JSON.stringify(e.details)}</code>
                 </td>
               </tr>
             ))}
@@ -209,7 +209,7 @@ export function SettingsPage() {
   const { can } = useAuth();
   return (
     <div className="stack">
-      <h1>Settings</h1>
+      <PageHead title="Settings" note="Detection thresholds, the risk model and the audit trail." />
       <ConfigSection />
       <ModelSection />
       {can("users:write") && <UsersSection />}

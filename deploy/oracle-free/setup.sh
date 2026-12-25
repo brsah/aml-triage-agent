@@ -66,6 +66,6 @@ cat <<EOF
 Argus demo is up.
   Dashboard : https://${APP_DOMAIN}
   API health: https://${API_DOMAIN}/health
-  Demo login (read-only, shown on the sign-in page): ${ARGUS_DEMO_USERNAME} / ${ARGUS_DEMO_PASSWORD}
+  Demo login (read-only, one click on the sign-in page): ${ARGUS_DEMO_USERNAME} / ${ARGUS_DEMO_PASSWORD}
   Admin login: admin / password in $(pwd)/.env (ARGUS_BOOTSTRAP_ADMIN_PASSWORD)
 EOF

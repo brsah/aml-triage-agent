@@ -136,7 +136,7 @@ services:
       dockerfile: ../docker/frontend.Dockerfile
       args:
         VITE_API_URL: https://${API_DOMAIN:?set API_DOMAIN}
-        # Shown on the sign-in page with a one-click "use demo login" button.
+        # Used by the one-click "Use demo login" button on the sign-in page.
         VITE_DEMO_USERNAME: ${ARGUS_DEMO_USERNAME:-demo}
         VITE_DEMO_PASSWORD: ${ARGUS_DEMO_PASSWORD:-}
     image: argus-frontend:demo

@@ -13,6 +13,25 @@ export function fmtDuration(seconds: number | null | undefined): string {
   return `${(seconds / 3600).toFixed(1)} h`;
 }
 
+/** Title of a page, a line about it, and controls on the right. */
+export function PageHead({ title, note, children }: { title: ReactNode; note?: ReactNode; children?: ReactNode }) {
+  return (
+    <header className="page-head">
+      <div>
+        <h1>{title}</h1>
+        {note && <p>{note}</p>}
+      </div>
+      {children}
+    </header>
+  );
+}
+
+/** "awaiting_approval" -> "Awaiting approval" */
+export const words = (name: string) => {
+  const text = name.replaceAll("_", " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+
 export function StatTile({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
   return (
     <div className="card tile" role="group" aria-label={label}>
@@ -39,7 +58,7 @@ const STATUS: Record<string, { color: string; glyph: string; label: string }> = 
 };
 
 export function StatusBadge({ status }: { status: string }) {
-  const s = STATUS[status] ?? { color: "var(--border)", glyph: "•", label: status };
+  const s = STATUS[status] ?? { color: "var(--border)", glyph: "•", label: words(status) };
   return (
     <span className="badge">
       <span aria-hidden="true" style={{ color: s.color }}>
@@ -57,7 +76,7 @@ export function SeverityBadge({ severity }: { severity: keyof typeof SEVERITY_CO
   return (
     <span className="badge">
       <span className="dot" style={{ background: SEVERITY_COLOR[severity] }} aria-hidden="true" />
-      {severity}
+      {words(severity)}
     </span>
   );
 }
@@ -72,7 +91,11 @@ export function ErrorBox({ error }: { error: unknown }) {
 }
 
 export function Loading() {
-  return <p className="muted">Loading…</p>;
+  return (
+    <p className="loading" role="status">
+      Loading…
+    </p>
+  );
 }
 
 /** Chart with a title, an optional subtitle, and a "Show table" toggle (accessible view). */
@@ -95,7 +118,7 @@ export function ChartCard<Row extends object>({
       <div className="chart-toolbar">
         <div>
           <h2>{title}</h2>
-          {subtitle && <div className="muted" style={{ fontSize: "0.82rem" }}>{subtitle}</div>}
+          {subtitle && <div className="muted small">{subtitle}</div>}
         </div>
         <button className="linkish" onClick={() => setTable((t) => !t)} aria-pressed={table}>
           {table ? "Show chart" : "Show table"}

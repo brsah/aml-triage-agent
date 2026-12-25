@@ -7,14 +7,16 @@ import {
   ChartCard,
   ErrorBox,
   Loading,
+  PageHead,
   SEVERITY_COLOR,
   StatTile,
   fmtDuration,
   fmtPct,
+  words,
 } from "../components/ui";
 
 const SEVERITIES: Severity[] = ["low", "medium", "high"];
-const axis = { stroke: "var(--text-secondary)", fontSize: 12 };
+const axis = { fill: "var(--text-secondary)", fontSize: 13 };
 
 export function DashboardPage() {
   const { api } = useAuth();
@@ -22,13 +24,13 @@ export function DashboardPage() {
   if (q.isPending) return <Loading />;
   if (q.isError) return <ErrorBox error={q.error} />;
   const d = q.data;
-  const severity = SEVERITIES.map((s) => ({ severity: s, alerts: d.severity_distribution[s] ?? 0 }));
-  const risk = SEVERITIES.map((s) => ({ level: s, investigations: d.risk_distribution[s] ?? 0 }));
-  const rules = d.top_rules.map(([rule, count]) => ({ rule, count }));
+  const severity = SEVERITIES.map((s) => ({ severity: s, label: words(s), alerts: d.severity_distribution[s] ?? 0 }));
+  const risk = SEVERITIES.map((s) => ({ level: s, label: words(s), investigations: d.risk_distribution[s] ?? 0 }));
+  const rules = d.top_rules.map(([rule, count]) => ({ rule: words(rule), count }));
 
   return (
     <div className="stack">
-      <h1>Dashboard</h1>
+      <PageHead title="Dashboard" note="Alerts, investigations and how they were decided." />
       <div className="grid tiles">
         <StatTile label="Total alerts" value={d.total_alerts} />
         <StatTile label="Open alerts" value={d.open_alerts} hint="open, investigating, awaiting decision" />
@@ -50,7 +52,7 @@ export function DashboardPage() {
           <ResponsiveContainer>
             <BarChart data={severity} barCategoryGap="30%">
               <CartesianGrid vertical={false} stroke="var(--grid)" />
-              <XAxis dataKey="severity" tick={axis} axisLine={false} tickLine={false} />
+              <XAxis dataKey="label" tick={axis} axisLine={false} tickLine={false} />
               <YAxis allowDecimals={false} tick={axis} axisLine={false} tickLine={false} width={36} />
               <Tooltip cursor={{ fill: "var(--surface-2)" }} />
               <Bar dataKey="alerts" name="Alerts" radius={[4, 4, 0, 0]} label={{ position: "top", fill: "var(--text-primary)", fontSize: 12 }}>
@@ -91,7 +93,7 @@ export function DashboardPage() {
           <ResponsiveContainer>
             <BarChart data={risk} barCategoryGap="30%">
               <CartesianGrid vertical={false} stroke="var(--grid)" />
-              <XAxis dataKey="level" tick={axis} axisLine={false} tickLine={false} />
+              <XAxis dataKey="label" tick={axis} axisLine={false} tickLine={false} />
               <YAxis allowDecimals={false} tick={axis} axisLine={false} tickLine={false} width={36} />
               <Tooltip cursor={{ fill: "var(--surface-2)" }} />
               <Bar dataKey="investigations" name="Investigations" radius={[4, 4, 0, 0]}>
