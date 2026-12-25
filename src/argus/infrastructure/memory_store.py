@@ -4,6 +4,7 @@ PostgreSQL deployments use ``argus.database.repositories.SqlTransactionSource``.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 import pandas as pd
 
@@ -45,7 +46,7 @@ class InMemoryTransactionSource:
             return None
         row = self._accounts.loc[account_id]
         opened = row.get("opened_at")
-        score = row.get("risk_score")
+        score: Any = row.get("risk_score")
         return CustomerProfile(
             customer_id=str(row["customer_id"]),
             name=str(row["customer_name"]),

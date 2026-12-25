@@ -53,7 +53,7 @@ def instrument_sqlalchemy(engine: Any) -> None:
     """Client spans for every SQL statement (parameters are not recorded)."""
     from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 
-    SQLAlchemyInstrumentor().instrument(engine=engine)
+    SQLAlchemyInstrumentor().instrument(engine=engine)  # type: ignore[no-untyped-call]
 
 
 def inject_context() -> dict[str, str]:
