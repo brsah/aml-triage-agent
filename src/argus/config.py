@@ -130,6 +130,7 @@ class Settings(BaseSettings):
     login_rate_limit_per_minute: int = 5
     redis_url: SecretStr | None = None  # shared rate-limit counters across API replicas
     trust_forwarded_for: bool = False  # true only behind a trusted load balancer
+    demo_username: str = ""  # public demo account; its audit trail hides visitors' details
     max_request_bytes: int = 2_000_000
     max_ingest_batch: int = 1_000
     metrics_token: SecretStr | None = None  # if set, /metrics requires this bearer token

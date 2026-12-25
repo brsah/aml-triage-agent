@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 
 import { useAuth, type Permission } from "./auth";
+import { Brand, Icon, type IconName } from "./components/art";
 import { AlertsPage } from "./pages/Alerts";
 import { AnalyticsPage } from "./pages/Analytics";
 import { ApprovalsPage } from "./pages/Approvals";
@@ -12,14 +13,14 @@ import { InvestigationsPage } from "./pages/Investigations";
 import { LoginPage } from "./pages/Login";
 import { SettingsPage } from "./pages/Settings";
 
-const NAV: { to: string; label: string; needs: Permission }[] = [
-  { to: "/", label: "Dashboard", needs: "read" },
-  { to: "/alerts", label: "Alerts", needs: "read" },
-  { to: "/investigations", label: "Investigations", needs: "read" },
-  { to: "/evidence", label: "Evidence Explorer", needs: "read" },
-  { to: "/approvals", label: "Approvals", needs: "read" },
-  { to: "/analytics", label: "Analytics", needs: "read" },
-  { to: "/settings", label: "Settings", needs: "read" },
+const NAV: { to: string; label: string; icon: IconName; needs: Permission }[] = [
+  { to: "/", label: "Dashboard", icon: "dashboard", needs: "read" },
+  { to: "/alerts", label: "Alerts", icon: "alerts", needs: "read" },
+  { to: "/investigations", label: "Investigations", icon: "investigations", needs: "read" },
+  { to: "/evidence", label: "Evidence Explorer", icon: "evidence", needs: "read" },
+  { to: "/approvals", label: "Approvals", icon: "approvals", needs: "read" },
+  { to: "/analytics", label: "Analytics", icon: "analytics", needs: "read" },
+  { to: "/settings", label: "Settings", icon: "settings", needs: "read" },
 ];
 
 export function makeQueryClient(): QueryClient {
@@ -35,19 +36,18 @@ export function App({ queryClient = makeQueryClient() }: { queryClient?: QueryCl
     <QueryClientProvider client={queryClient}>
       <div className="shell">
         <nav className="nav" aria-label="Main">
-          <div className="brand">Argus AI</div>
+          <Brand />
           {NAV.filter((n) => can(n.needs)).map((n) => (
             <NavLink key={n.to} to={n.to} end={n.to === "/"}>
+              <Icon name={n.icon} />
               {n.label}
             </NavLink>
           ))}
           <div className="who">
-            Signed in as <strong>{session.username}</strong> ({session.role})
-            <div>
-              <button className="linkish" onClick={logout}>
-                Sign out
-              </button>
-            </div>
+            <span>
+              Signed in as <strong>{session.username}</strong>
+            </span>
+            <button onClick={logout}>Sign out</button>
           </div>
         </nav>
         <main>

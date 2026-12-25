@@ -4,11 +4,11 @@ import { Link } from "react-router-dom";
 
 import type { Investigation } from "../api";
 import { useAuth } from "../auth";
-import { ErrorBox, Loading, StatusBadge, fmtDate } from "../components/ui";
+import { ErrorBox, Loading, PageHead, StatusBadge, fmtDate, words } from "../components/ui";
 
 export function InvestigationTable({ rows }: { rows: Investigation[] }) {
   return (
-    <div className="card">
+    <div className="card table-card">
       <table>
         <thead>
           <tr>
@@ -36,7 +36,7 @@ export function InvestigationTable({ rows }: { rows: Investigation[] }) {
                 <StatusBadge status={i.status} />
               </td>
               <td>{i.result ? <StatusBadge status={i.result.status} /> : "–"}</td>
-              <td>{i.result?.report?.recommendation ?? "–"}</td>
+              <td>{i.result?.report?.recommendation ? words(i.result.report.recommendation) : "–"}</td>
               <td>{i.started_by}</td>
               <td>{fmtDate(i.created_at)}</td>
             </tr>
@@ -64,13 +64,13 @@ export function InvestigationsPage() {
   });
   return (
     <div className="stack">
-      <h1>Investigations</h1>
-      <label>
-        Status{" "}
+      <PageHead title="Investigations" note="What the agent found, and what people decided." />
+      <label className="field" style={{ justifyContent: "start" }}>
+        Status
         <select value={status} onChange={(e) => setStatus(e.target.value)}>
           {["", "running", "awaiting_approval", "approved", "rejected", "escalated", "pending_information", "failed"].map((s) => (
             <option key={s} value={s}>
-              {s || "all"}
+              {s ? words(s) : "All"}
             </option>
           ))}
         </select>

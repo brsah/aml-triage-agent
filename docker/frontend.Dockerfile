@@ -6,7 +6,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY . .
 ARG VITE_API_URL=http://localhost:8000
-# Public demo builds only (deploy/oracle-free): read-only login shown on the sign-in page.
+# Public demo builds only (deploy/oracle-free): read-only login behind the "Use demo login" button.
 ARG VITE_DEMO_USERNAME=""
 ARG VITE_DEMO_PASSWORD=""
 ENV VITE_API_URL=${VITE_API_URL} \

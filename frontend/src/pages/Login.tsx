@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 
 import { useAuth } from "../auth";
+import { Brand, FlowPicture } from "../components/art";
 import { ErrorBox } from "../components/ui";
 
 export interface DemoLogin {
@@ -23,12 +24,11 @@ export function LoginPage({ demo = demoFromEnv() }: { demo?: DemoLogin }) {
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
+  async function signIn(name: string, secret: string) {
     setBusy(true);
     setError(null);
     try {
-      await login(username, password);
+      await login(name, secret);
     } catch (err) {
       setError(err);
     } finally {
@@ -36,41 +36,47 @@ export function LoginPage({ demo = demoFromEnv() }: { demo?: DemoLogin }) {
     }
   }
 
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    void signIn(username, password);
+  }
+
   return (
-    <div style={{ display: "grid", placeItems: "center", minHeight: "100vh" }}>
-      <form className="card stack" onSubmit={submit} style={{ width: 340 }} aria-label="Sign in">
-        <h1>Argus AI</h1>
-        <p className="muted">Agentic financial crime investigation</p>
-        {demo && (
-          <div className="stack" role="note" aria-label="Demo account">
-            <p className="muted">
-              Public demo with synthetic data. Read-only account: <code>{demo.username}</code> /{" "}
-              <code>{demo.password}</code>
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setUsername(demo.username);
-                setPassword(demo.password);
-              }}
-            >
-              Use demo login
+    <div className="sign-in">
+      <section className="sign-in-picture" aria-label="Argus AI">
+        <div>
+          <Brand />
+          <p className="line">Agentic financial crime investigation</p>
+          <FlowPicture />
+        </div>
+      </section>
+      <main className="sign-in-form">
+        <div>
+          <h1>Sign in</h1>
+          {demo && (
+            <>
+              <button className="primary" type="button" disabled={busy} onClick={() => void signIn(demo.username, demo.password)}>
+                Use demo login
+              </button>
+              <div className="or">or use your account</div>
+            </>
+          )}
+          <form className="stack" onSubmit={submit} aria-label="Sign in">
+            <label className="field">
+              Username
+              <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required />
+            </label>
+            <label className="field">
+              Password
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
+            </label>
+            {error != null && <ErrorBox error={error} />}
+            <button className={demo ? undefined : "primary"} type="submit" disabled={busy}>
+              {busy ? "Signing in…" : "Sign in"}
             </button>
-          </div>
-        )}
-        <label>
-          Username
-          <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required style={{ width: "100%" }} />
-        </label>
-        <label>
-          Password
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required style={{ width: "100%" }} />
-        </label>
-        {error != null && <ErrorBox error={error} />}
-        <button className="primary" type="submit" disabled={busy}>
-          {busy ? "Signing in…" : "Sign in"}
-        </button>
-      </form>
+          </form>
+        </div>
+      </main>
     </div>
   );
 }
