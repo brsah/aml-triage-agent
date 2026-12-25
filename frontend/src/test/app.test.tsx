@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ApiError, createApi, type Investigation } from "../api";
 import { App, makeQueryClient } from "../App";
-import { AuthProvider, can } from "../auth";
+import { AuthProvider, can, useAuth } from "../auth";
 import { LoginPage } from "../pages/Login";
 
 type Handler = (url: URL, init: RequestInit) => unknown;
@@ -87,6 +87,11 @@ const investigation = (startedBy: string): Investigation => ({
   },
 });
 
+function SignedInAs() {
+  const { session } = useAuth();
+  return session && <p>{`${session.username} is ${session.role}`}</p>;
+}
+
 describe("Argus dashboard", () => {
   it("shows a login error, then the dashboard with headline tiles after signing in", async () => {
     const user = userEvent.setup();
@@ -144,16 +149,16 @@ describe("Argus dashboard", () => {
 
   it("offers a one-click read-only login on public demo builds only", async () => {
     const user = userEvent.setup();
-    const fetchImpl = fakeFetch({ "GET /dashboard": () => dashboard }, "auditor");
+    const fetchImpl = fakeFetch({}, "auditor");
     const { unmount } = render(
       <AuthProvider baseUrl="http://api.test" fetchImpl={fetchImpl}>
         <LoginPage demo={{ username: "demo", password: "correct-horse-battery" }} />
+        <SignedInAs />
       </AuthProvider>,
     );
-    expect(screen.getByRole("note", { name: "Demo account" })).toHaveTextContent("demo");
+    expect(document.body).not.toHaveTextContent("correct-horse-battery");
     await user.click(screen.getByRole("button", { name: "Use demo login" }));
-    expect(screen.getByLabelText("Username")).toHaveValue("demo");
-    expect(screen.getByLabelText("Password")).toHaveValue("correct-horse-battery");
+    expect(await screen.findByText("demo is auditor")).toBeInTheDocument();
     unmount();
 
     renderApp(fakeFetch({}));

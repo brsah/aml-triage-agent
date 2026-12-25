@@ -105,7 +105,7 @@ is Ollama on the CPU (`qwen2.5:3b`, the project default), so there is no API bil
 
 What visitors get: a sign-in page with a one-click **read-only demo login** (role `auditor`)
 showing synthetic alerts, risk scores, a few investigations awaiting approval, evidence with
-citations, and the audit trail. Visitors cannot start investigations or record decisions, so
+citations, and the audit trail (without IP addresses or login names). Visitors cannot start investigations or record decisions, so
 they cannot load the CPU or change the demo.
 
 Limits: one VM (no high availability, no managed backups), slow CPU-only investigations, and
