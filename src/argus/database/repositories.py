@@ -119,7 +119,8 @@ class SqlTransactionSource:
             newest = s.scalar(select(func.max(TransactionRow.timestamp)))
         if newest is None:
             raise ToolError("unavailable", "no transactions ingested")
-        return pd.Timestamp(newest).tz_convert("UTC").tz_localize(None).to_pydatetime()
+        as_of: datetime = pd.Timestamp(newest).tz_convert("UTC").tz_localize(None).to_pydatetime()
+        return as_of
 
     def account_rows(self, account_id: str) -> pd.DataFrame:
         """All transactions of one account in the account view."""
