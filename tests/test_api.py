@@ -212,6 +212,30 @@ def test_t64_audit_trail_covers_spec_events(client: TestClient, platform: Platfo
     assert not any(hasattr(platform.audit, m) for m in ("update", "delete", "clear"))
 
 
+def test_t90_demo_account_cannot_see_visitors_details(
+    client: TestClient, platform: Platform, settings: Settings
+) -> None:
+    """T90: the public demo account gets the audit trail without IP addresses or login names,
+    also through the actor filter; a real auditor and the stored events keep everything."""
+    platform.settings = settings.model_copy(update={"demo_username": "demo"})
+    platform.users.create("demo", "auditor", hash_password(PASSWORD))
+    client.post("/auth/token", data={"username": "visitor@example.com", "password": "x" * 12})
+    demo, auditor = login(client, "demo"), login(client, "auditor")
+
+    raw = client.get("/audit", headers=demo, params={"limit": 1000})
+    assert "visitor@example.com" not in raw.text and '"ip"' not in raw.text
+    logins = [e for e in raw.json() if e["activity"] == "login"]
+    assert [e["actor"] for e in logins] == ["hidden", "demo", "hidden"]
+    assert logins[-1]["details"] == {"outcome": "failure"}
+    guess = client.get("/audit", headers=demo, params={"actor": "visitor@example.com"})
+    assert guess.json() == []
+    assert len(client.get("/audit", headers=demo, params={"actor": "demo"}).json()) == 1
+
+    full = client.get("/audit", headers=auditor, params={"actor": "visitor@example.com"}).json()
+    assert len(full) == 1 and full[0]["details"]["ip"]
+    assert all("ip" in e.details for e in platform.audit.recent(activity="login"))
+
+
 def test_t65_input_validation_and_security_headers(client: TestClient, settings: Settings) -> None:
     """T65: negative amounts, unknown fields, injection-shaped ids, oversized batches and
     bodies are refused; responses carry security headers and a request id."""

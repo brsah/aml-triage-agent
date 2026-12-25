@@ -31,7 +31,7 @@ changing their role takes effect immediately.
 | `POST /investigations/start` | Queue an investigation (`202`); `409` if the alert is active or decided |
 | `GET /investigations`, `GET /investigations/{id}` | Status, report, verification, decisions |
 | `POST /approvals` | `approve` / `reject` / `escalate` / `request_more_information` |
-| `GET /audit` | Append-only audit events (filters: activity, actor) |
+| `GET /audit` | Append-only audit events (filters: activity, actor); the demo account gets them without IP addresses and login names |
 | `GET /config`, `PUT /config` | Effective thresholds; change one allow-listed threshold (audited) |
 | `GET /evidence/search` | Semantic search over regulations/policies |
 | `POST /ask` | Cited Q&A (citations always retrieved) |

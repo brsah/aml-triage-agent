@@ -23,6 +23,7 @@ x-backend-env: &backend-env
   ARGUS_JWT_SECRET: ${ARGUS_JWT_SECRET:?run setup.sh}
   ARGUS_CORS_ORIGINS: '["https://${APP_DOMAIN:?set APP_DOMAIN}"]'
   ARGUS_TRUST_FORWARDED_FOR: "true" # only Caddy can reach the API
+  ARGUS_DEMO_USERNAME: ${ARGUS_DEMO_USERNAME:-demo} # sees the audit trail without visitors' details
   ARGUS_REGULATIONS_PATH: /tmp/regulations
   HF_HUB_OFFLINE: "1" # the embedding model is baked into the image below
   # The admin and demo passwords are passed only to the one-off `bootstrap` / `demo-seed`
@@ -126,6 +127,13 @@ services:
   worker:
     <<: *backend
     command: ["argus", "worker"]
+    # The image's own check calls the API port, which the worker does not serve.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9100/metrics', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
     depends_on:
       migrate: { condition: service_completed_successfully }
       rabbitmq: { condition: service_healthy }

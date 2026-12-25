@@ -11,7 +11,7 @@ import pandas as pd
 from pydantic import TypeAdapter, ValidationError
 
 from argus.config import Settings
-from argus.domain.models import APPROVAL_STATUS, Decision
+from argus.domain.models import APPROVAL_STATUS, AuditEvent, Decision
 from argus.domain.ports import AlertStore, AuditSink, ConfigStore, LedgerStore, UserStore
 from argus.domain.rules import generate_alerts
 from argus.monitoring import prometheus as prom
@@ -227,6 +227,25 @@ def ensure_demo_user(
         {"event": "user_created", "username": username, "role": "auditor", "via": "demo-seed"},
     )
     return True
+
+
+def audit_for_demo(events: list[AuditEvent], demo_username: str) -> list[AuditEvent]:
+    """Audit events as shown to the public demo account, without visitors' personal data.
+
+    Client addresses are removed. Login names other than the demo account's own are hidden,
+    because a failed login records whatever the visitor typed.
+    """
+    return [
+        e.model_copy(
+            update={
+                "actor": "hidden"
+                if e.activity == "login" and e.actor != demo_username
+                else e.actor,
+                "details": {k: v for k, v in e.details.items() if k != "ip"},
+            }
+        )
+        for e in events
+    ]
 
 
 def demo_alerts_to_investigate(
