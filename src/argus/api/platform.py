@@ -52,6 +52,7 @@ class Platform:
     rate_limiter: RateLimiter
     ready: Callable[[], bool] = lambda: True
     scorer: Any = None  # argus.ml.scorer.RiskScorer when a trained model is available
+    shadow: Any = None  # argus.ml.shadow.ShadowScorer when shadow mode is on
     closers: list[Callable[[], None]] = field(default_factory=list)
 
     @property

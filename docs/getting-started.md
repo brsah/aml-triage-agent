@@ -55,6 +55,7 @@ uv run pytest            # unit + db + integration
 | `argus fetch-docs` | Download the public FinCEN documents |
 | `argus generate` | Synthetic data into PostgreSQL, then rules -> alerts (labels to `data/generated/` for eval/ml only) |
 | `argus score` | Score every customer with the trained XGBoost model |
+| `argus shadow-report` | Compare the live model with the shadow candidate (read-only) |
 | `argus index` | Chunk + embed regulations and policies into pgvector |
 | `argus alerts [--status S]` | List alerts by priority |
 | `argus triage [ALERT] --reviewer U` | Investigate one alert in the terminal and record a decision by a different reviewer |

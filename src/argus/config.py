@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     regulations_path: Path | None = None
     runs_dir: Path = Path("runs")
     model_dir: Path = Path("models")  # trained XGBoost risk model (ml/train.py)
+    # Candidate model scored next to the live one for comparison only (None = off).
+    shadow_model_dir: Path | None = None
 
     # Database (SQLAlchemy URL, psycopg 3 driver). Credentials come from the environment or a
     # secrets manager in deployed environments; this default only matches the local compose.

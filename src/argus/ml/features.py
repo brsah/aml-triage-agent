@@ -36,16 +36,58 @@ FEATURES = [
 ]
 
 
-def _gap_days(ts: pd.Series) -> float:
-    if len(ts) < 2:
-        return 0.0
-    return float(ts.sort_values().diff().dt.total_seconds().max() / 86_400)
+def _max_gap_days(v: pd.DataFrame) -> pd.Series:
+    """Longest gap between consecutive transactions of each account (0 for a single one)."""
+    ordered = v[["account_id", "timestamp"]].sort_values(["account_id", "timestamp"])
+    gaps = ordered["timestamp"].diff().dt.total_seconds() / 86_400
+    first = ordered["account_id"].ne(ordered["account_id"].shift())
+    longest: pd.Series = gaps.mask(first, 0.0).groupby(ordered["account_id"], sort=False).max()
+    return longest
 
 
-def _velocity(ts: pd.Series, as_of: pd.Timestamp) -> float:
-    recent = int((ts > as_of - pd.Timedelta(days=7)).sum())
-    prior = int(((ts <= as_of - pd.Timedelta(days=7)) & (ts > as_of - pd.Timedelta(days=35))).sum())
-    return recent / max(prior / 4.0, 1.0)
+def _distinct(v: pd.DataFrame, column: str) -> pd.Series:
+    """Number of distinct non-null values of ``column`` per account."""
+    pairs = v[["account_id", column]].dropna().drop_duplicates()
+    return pairs.groupby("account_id", sort=False).size()
+
+
+def _aggregate(v: pd.DataFrame, as_of: pd.Timestamp) -> pd.DataFrame:
+    """Per-account transaction features from the view with its flag columns."""
+    amount, ts = v["amount"], v["timestamp"]
+    week, five_weeks = as_of - pd.Timedelta(days=7), as_of - pd.Timedelta(days=35)
+    v = v.assign(
+        day=ts.dt.normalize(),
+        amount_in=amount.where(v["direction"] == "in", 0.0),
+        amount_out=amount.where(v["direction"] == "out", 0.0),
+        amount_risky=amount.where(v["risky"], 0.0),
+        recent=ts > week,
+        prior=(ts <= week) & (ts > five_weeks),
+    )
+    g = v.groupby("account_id", sort=False)
+    total, count = g["amount"].sum(), g.size().astype(float)
+    inflow, outflow = g["amount_in"].sum(), g["amount_out"].sum()
+    days = _distinct(v, "day").reindex(total.index).astype(float)
+    return pd.DataFrame(
+        {
+            "volume_total": total,
+            "volume_in": inflow,
+            "volume_out": outflow,
+            "volume_max": g["amount"].max(),
+            "log_volume_total": np.log1p(total),
+            "txn_count": count,
+            "txns_per_active_day": count / days.clip(lower=1),
+            "active_days": days,
+            "recent_7d_vs_baseline": g["recent"].sum() / (g["prior"].sum() / 4.0).clip(lower=1.0),
+            "max_gap_days": _max_gap_days(v),
+            "high_risk_txn_share": g["risky"].mean(),
+            "high_risk_amount": g["amount_risky"].sum(),
+            "foreign_txn_share": g["foreign"].mean(),
+            "cash_in_share": g["cash_in"].mean(),
+            "near_threshold_cash_count": g["near"].sum().astype(float),
+            "distinct_counterparties": _distinct(v, "counterparty"),
+            "inflow_outflow_ratio": inflow / outflow.clip(lower=1.0),
+        }
+    )
 
 
 def build_features(
@@ -72,35 +114,8 @@ def build_features(
         & (v["amount"] >= 0.9 * reporting_threshold)
         & (v["amount"] < reporting_threshold)
     )
-    rows = []
-    for acc, g in v.groupby("account_id", sort=False):
-        amt = g["amount"].astype(float)
-        inflow = float(amt[g["direction"] == "in"].sum())
-        outflow = float(amt[g["direction"] == "out"].sum())
-        days = int(g["timestamp"].dt.date.nunique())
-        rows.append(
-            {
-                "account_id": acc,
-                "volume_total": float(amt.sum()),
-                "volume_in": inflow,
-                "volume_out": outflow,
-                "volume_max": float(amt.max()),
-                "log_volume_total": float(np.log1p(amt.sum())),
-                "txn_count": float(len(g)),
-                "txns_per_active_day": len(g) / max(days, 1),
-                "active_days": float(days),
-                "recent_7d_vs_baseline": _velocity(g["timestamp"], as_of),
-                "max_gap_days": _gap_days(g["timestamp"]),
-                "high_risk_txn_share": float(g["risky"].mean()),
-                "high_risk_amount": float(amt[g["risky"]].sum()),
-                "foreign_txn_share": float(g["foreign"].mean()),
-                "cash_in_share": float(g["cash_in"].mean()),
-                "near_threshold_cash_count": float(g["near"].sum()),
-                "distinct_counterparties": float(g["counterparty"].nunique()),
-                "inflow_outflow_ratio": inflow / max(outflow, 1.0),
-            }
-        )
-    feats = pd.DataFrame(rows).set_index("account_id") if rows else pd.DataFrame()
+    v["amount"] = v["amount"].astype(float)
+    feats = _aggregate(v, as_of) if not v.empty else pd.DataFrame()
     ids = pd.Index(accounts["account_id"].astype(str), name="account_id")
     feats = feats.reindex(ids).fillna(0.0) if not feats.empty else pd.DataFrame(index=ids)
     if "opened_at" in accounts:

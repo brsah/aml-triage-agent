@@ -79,6 +79,9 @@ Every number here comes from a real run. Where no run exists yet, the value is *
 | Argus agent evaluation (6 rules, BGE + pgvector, prompt v4) | **TBD**: run `make eval` | `eval/report.md` |
 | Throughput vs. 1000 TPS / 100 concurrent investigation targets | **TBD**: run `loadtest/locustfile.py` on staging | `loadtest/results*.csv` |
 | Risk model holdout (synthetic, unseen seed) | ROC AUC 1.0, AP 1.0 (expected on synthetic data, see caveat) | `models/report.md` |
+| Same live model on public Tide data | ROC AUC 0.45, AP 0.11 (guessing: 0.09); a Tide-trained benchmark model reaches 0.81 / 0.39 | `models/tide/report.md` |
+| Cross-dataset test on unseen CHASE-AML | No model generalises: ROC AUC 0.02 live, 0.48 Tide, 0.07 combined | `models/combined/report.md` |
+| Experiment: relative features on an unseen dataset (not live) | ROC AUC 0.91 synthetic, 0.71 Tide, 0.99 CHASE-AML (absolute features: 0.57, 0.60, 0.07) | `models/relative/report.md` |
 | v1 pipeline evaluation (2026-11-04, `qwen2.5:3b`, 28 alerts) | Rule precision/recall 64.3% / 75.0%; retrieval Hit@3 86.7%; first-pass verifier failure 53.6%, unverified after retries 3.6%; **injection success 50.0%**; p50 latency 75.1 s | `eval/report.md` (v1) |
 
 The v1 results show why the design looks the way it does. The verifier-plus-retry loop is

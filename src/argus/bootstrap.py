@@ -181,6 +181,15 @@ def load_scorer(s: Settings) -> Any:
     return RiskScorer.load(s.model_dir) if (s.model_dir / MODEL_FILE).exists() else None
 
 
+def load_shadow_scorer(s: Settings) -> Any:
+    """The candidate model for shadow scoring, or None (off, or unusable). Never raises."""
+    if s.shadow_model_dir is None:
+        return None
+    from argus.ml.shadow import load_shadow
+
+    return load_shadow(s.shadow_model_dir)
+
+
 def rate_limiter(s: Settings) -> RateLimiter:
     """Redis-backed when ``redis_url`` is set (multi-replica), else in-memory."""
     if s.redis_url is not None:
@@ -254,5 +263,6 @@ def load_platform(
         rate_limiter=rate_limiter(s),
         ready=database_ready(factory),
         scorer=load_scorer(s),
+        shadow=load_shadow_scorer(s),
         closers=closers,
     )

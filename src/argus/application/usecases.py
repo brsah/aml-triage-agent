@@ -167,18 +167,23 @@ FINAL_STATUSES = frozenset(APPROVAL_STATUS.values())
 
 
 def score_customers(
-    ledger: LedgerStore, scorer: Any, audit: AuditSink, s: Settings, actor: str
+    ledger: LedgerStore,
+    scorer: Any,
+    audit: AuditSink,
+    s: Settings,
+    actor: str,
+    shadow: Any = None,
 ) -> dict[str, float]:
     """Score every account with the trained model and store one score per customer.
 
-    A customer with several accounts gets the highest account score.
+    A customer with several accounts gets the highest account score. A ``shadow`` candidate
+    runs only after the live scores are stored and audited; it just logs a comparison.
     """
     from argus.ml.features import build_features
 
     accounts = ledger.accounts()
-    feats = build_features(
-        ledger.account_view(), accounts, s.high_risk_countries, s.structuring_threshold
-    )
+    view = ledger.account_view()
+    feats = build_features(view, accounts, s.high_risk_countries, s.structuring_threshold)
     by_account = scorer.score(feats)
     owner = accounts.set_index("account_id")["customer_id"]
     by_customer = by_account.groupby(owner.reindex(by_account.index).to_numpy()).max()
@@ -189,7 +194,28 @@ def score_customers(
         "model_scoring",
         {"model_version": scorer.meta.version, "customers_scored": updated},
     )
+    if shadow is not None:
+        from argus.ml.shadow import log_shadow
+
+        log_shadow(shadow, scorer.meta.version, dict(scores), feats, view, accounts)
     return scores
+
+
+def shadow_comparison(ledger: LedgerStore, scorer: Any, shadow: Any, s: Settings) -> pd.DataFrame:
+    """Live and candidate score per customer, largest disagreement first. Stores nothing."""
+    from argus.ml.features import build_features
+    from argus.ml.shadow import by_customer
+
+    accounts, view = ledger.accounts(), ledger.account_view()
+    feats = build_features(view, accounts, s.high_risk_countries, s.structuring_threshold)
+    table = pd.DataFrame(
+        {
+            "live": by_customer(scorer.score(feats), accounts),
+            "shadow": by_customer(shadow.score(feats, view), accounts),
+        }
+    ).rename_axis("customer_id")
+    table["difference"] = (table["shadow"] - table["live"]).round(2)
+    return table.sort_values("difference", key=lambda d: d.abs(), ascending=False, kind="stable")
 
 
 def ensure_admin(
